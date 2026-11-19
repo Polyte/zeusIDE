@@ -34,6 +34,7 @@
     "react-dom": "^19.0.0",
     "zeuide-agent-mode": "0.1.0",
     "zeuide-ai-chat": "0.1.0",
+    "zeuide-ai-tools": "0.1.0",
     "zeuide-branding": "0.1.0"
   },
   "devDependencies": {

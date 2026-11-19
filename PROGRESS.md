@@ -599,3 +599,132 @@ Not a mock.
   `qwen2.5-coder:1.5b`; the 0.5b is proven for single-tool tasks but thin for real planning.
 - **Streaming assistant text** during a tool step is captured, but a dedicated per-step transcript
   and a persisted task history are not yet built.
+
+## ✅ Phase 5/7 UI — Semantic Search + AI dev tools (`packages/zeuide-ai-tools`, branch `phase-57-tools-ui`, 2026-11-19)
+
+Surfaces the already-built, tested `@zeuide/indexer` (Phase 5 — semantic project
+search) and `@zeuide/tools-core` (Phase 7 — 6 AI dev tools) in the Theia 1.77.0
+IDE, backed by `@zeuide/ai-gateway`. REAL integration against local Ollama — no
+mocks, no dead buttons.
+
+### What was built
+New Theia extension **`zeuide-ai-tools`** (frontend + node), added to both apps
+(`browser-app`, `electron-app`) and the root `prepare` script. Also added the
+indexer + tools-core builds to `prepare`.
+
+- **A) Semantic Search panel (Phase 5 UI)** — an activity-bar view
+  (`search-widget.tsx`, left panel, `ctrlcmd+alt+s`) with a query box, a
+  **Build / Refresh** button and a **Rebuild** (full) button with live progress,
+  a status line (indexed file/chunk count + embed model + real vector
+  dimension), and a ranked results list. Clicking a result opens the file at the
+  chunk's line via `EditorManager`.
+- **B) AI dev-tool commands (Phase 7 UI)** — editor **commands + context-menu
+  submenu + command-palette** entries acting on the current selection (or whole
+  file): *Review Selection, Generate Tests, Generate Docs, Security Scan,
+  Explain, SQL Assistant, Explain Error…*. Raw model text streams into the
+  **"ZeuIDE AI Tools" output channel**; Review/Security structured findings
+  (severity/line/message) are rendered in the channel **and published as Theia
+  problem markers** (`ProblemManager`) so each is clickable in the Problems view
+  and reveals its line. Retrieved project context (from the index, when one
+  exists) is fed into the tool prompts via tools-core's `assembleContext` budget
+  assembly — the payoff of pairing both packages.
+
+### Backend-only design (same security model as Phases 4/6)
+All gateway/model/index/embedding work runs in the Theia **backend (node)**
+process; the frontend is thin over JSON-RPC with client-callback streaming,
+mirroring `zeu-ai-service.ts`.
+
+- `src/common/protocol.ts` — plain-data RPC contract only. No `@zeuide/*` engine
+  imports; the two services (`IndexService`, `ToolsService`) + client callbacks
+  are erased interfaces.
+- `src/node/zeu-tools-gateway.ts` — the ONLY gateway owner (singleton). Reuses
+  the ai-chat gateway-config pattern (provider/model/baseUrl from `zeuide.ai.*`
+  prefs, Ollama default, keys backend-only via `EnvSecretStore`). Builds the two
+  adapters: an `EmbeddingProvider` over `gateway.embedTask` (for the indexer) and
+  a `ChatRunner` over `gateway.chatTask` (for the tools), pinning the real chat
+  model so tools-core's advisory `model:'default'` never reaches the provider.
+- `src/node/workspace-index-store.ts` — singleton owning the
+  `InProcessVectorStore` per workspace root, persisted at `<root>/.zeuide/index.db`;
+  shared by both services (a search and a tool run see the same in-memory index).
+- `src/node/index-service.ts` / `tools-service.ts` — per-connection RPC facades
+  (own client callback + in-flight/cancel maps).
+- Embeddings model via `zeuide.ai.embedModel` pref (default `nomic-embed-text`);
+  the other `zeuide.ai.*` keys are reused from the ai-chat schema (not redeclared).
+
+### Build + serve proof (actually run)
+- `yarn install` links `zeuide-ai-tools` (symlink in `node_modules/`) and builds
+  `@zeuide/indexer` + `@zeuide/tools-core` + the extension.
+- **Browser build**: esbuild `[build/browser] Finished with 0 errors` +
+  `[build/node] Finished with 0 errors`.
+- **Electron build**: `[build/browser]`, `[build/node]`, `[build/electron]` all
+  **Finished with 0 errors**.
+- **Serve**: `theia start` → `Theia app listening on http://127.0.0.1:3000` →
+  `curl` **HTTP 200**, `<title>ZeuIDE</title>`. No backend errors in the log for
+  the new modules.
+- `src-gen/frontend/index.js` loads `zeuide-ai-tools/lib/browser/ai-tools-frontend-module`;
+  `src-gen/backend/server.js` loads `…/lib/node/ai-tools-backend-module`.
+
+### Security-split proof (frontend bundle, `lib/frontend/*.js`, excluding `.map`)
+Grep of the FRONTEND bundle for engine/gateway effect symbols → **0 matches**
+each: `createOllama`, `InProcessVectorStore`, `/api/chat`, `/api/embed`,
+`EnvSecretStore`, `embedTask`. The BACKEND bundle (`lib/backend/*.js`) **does**
+contain `createOllama`, `InProcessVectorStore`, `/api/embeddings`. Clean split.
+
+### REAL search proof (`scripts/search-proof.mjs`, hits Ollama)
+Replicates the IndexService wiring (gateway → `embedTask` adapter → Indexer →
+InProcessVectorStore → Retriever), indexes a 3-file temp workspace, runs real
+searches. Model **`nomic-embed-text`** (`ollama pull nomic-embed-text`), **REAL
+vector dimension 768**:
+```
+[proof] embed model = nomic-embed-text  REAL vector dimension = 768
+[proof] indexed 3 files, 3 chunks → /tmp/zeuide-search-*/.zeuide/index.db
+[proof] search("where is user authentication handled?") → 3 ranked hits:
+   0.6391  auth.ts:1-7   import { sha256 } … Verifies a user's credentials…
+   0.4024  logger.ts:1-2 …
+   0.3636  cart.ts:1-6   …
+[proof] search("compute the price of items in the basket") → 3 ranked hits:
+   0.5938  cart.ts:1-6   // Shopping cart with line items and a running total…
+   0.3896  auth.ts:1-7   …
+```
+Correct semantic ranking (auth query → `auth.ts` top; basket query → `cart.ts`
+top), from real 768-dim embeddings — not a mock.
+
+### REAL tool proof (`scripts/tools-proof.mjs`, hits Ollama)
+Replicates the ToolsService wiring (gateway → `chatTask` ChatRunner adapter) and
+runs the tools-core **Review** tool over a SQL-injection-prone snippet against
+**`qwen2.5:0.5b`**:
+```
+[proof] review.parseError = false
+[proof] review.findings = 3
+   [high] security @13: …can lead to SQL injection.  ↳ Add a parameter…
+   [high] smell @15: …   [high] style @16: …
+--- raw model reply (first 500) ---  ```json { "findings": [ { "severity":"high",
+   "category":"security", "line":13, "message":"…SQL injection.", … } … ] } ```
+```
+Real model, real streamed reply, real parsed structured findings
+(`parseError=false`, 3 findings with severity/category/line/message/suggestion).
+Explain (documentation) returns real JSDoc for the snippet. The 0.5b model's
+content quality is thin (expected); for sharper findings pull
+`qwen2.5-coder:1.5b` or use the already-present `qwen2.5:latest` (7.6B) /
+`qwen3.5:9b` by setting `zeuide.ai.model`.
+
+### Honest TODO
+- **Problem-marker polish**: markers use a fixed line span (char 0–200) and the
+  review/security `MARKER_OWNER` is overwritten per run; no per-file marker
+  history or inline quick-fixes yet.
+- **Result surface**: tool output goes to an `OutputChannel` (simple, legitimate)
+  rather than a rich result webview/widget; a webview with per-finding "reveal"
+  buttons and copy-to-editor for generated tests/docs is a future upgrade.
+- **Large-repo indexing perf**: `InProcessVectorStore` is brute-force cosine over
+  an in-memory JSON-persisted array, and embedding is one HTTP call per input on
+  Ollama — fine for small/medium repos, slow for very large ones (sqlite-vec /
+  LanceDB + batched embeddings is the indexer's documented next step).
+- **Embed-model requirement**: semantic search needs an embed-capable model
+  pulled (`ollama pull nomic-embed-text`); without one the probe fails and the
+  panel surfaces the real error (no silent fallback to a fake vector).
+- **Watch-mode reindex**: indexing is on-demand (Build/Refresh/Rebuild). The
+  indexer is incremental (hash + mtime), but there is no file-watcher auto
+  reindex yet.
+- **GUI not verifiable headless**: the electron bundle builds with 0 errors but
+  the panels/commands are validated in the browser target + the REAL proof
+  scripts; no headless display to click the UI.
