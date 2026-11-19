@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Theia / TS build output
+lib/
+dist/
+*.tsbuildinfo
+
+# Theia runtime / generated
+.theia/
+src-gen/
+gen-webpack*.js
+gen-webpack*.json
+.browser_modules/
+plugins/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-error.log
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/

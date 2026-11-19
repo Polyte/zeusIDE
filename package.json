@@ -1,0 +1,24 @@
+{
+  "private": true,
+  "name": "zeuide-monorepo",
+  "version": "0.1.0",
+  "description": "ZeuIDE - an AI-native IDE built on Eclipse Theia",
+  "engines": {
+    "node": ">=18 <21",
+    "yarn": "^1.22.0"
+  },
+  "workspaces": [
+    "zeuide-app/*",
+    "packages/*"
+  ],
+  "resolutions": {
+    "@vscode/ripgrep": "1.15.11"
+  },
+  "scripts": {
+    "prepare": "yarn --cwd packages/zeuide-branding build",
+    "build:browser": "yarn --cwd zeuide-app/browser-app build",
+    "build:electron": "yarn --cwd zeuide-app/electron-app build",
+    "start:browser": "yarn --cwd zeuide-app/browser-app start",
+    "start:electron": "yarn --cwd zeuide-app/electron-app start"
+  }
+}

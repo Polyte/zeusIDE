@@ -1,0 +1,27 @@
+{
+  "name": "zeuide-branding",
+  "version": "0.1.0",
+  "description": "ZeuIDE branding: product name, window title, and accent color theme contribution",
+  "license": "MIT",
+  "files": [
+    "lib",
+    "src"
+  ],
+  "dependencies": {
+    "@theia/core": "1.58.4"
+  },
+  "devDependencies": {
+    "rimraf": "^5.0.0",
+    "typescript": "~5.4.5"
+  },
+  "scripts": {
+    "clean": "rimraf lib *.tsbuildinfo",
+    "build": "tsc -b",
+    "watch": "tsc -b -w"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "lib/browser/zeuide-branding-frontend-module"
+    }
+  ]
+}

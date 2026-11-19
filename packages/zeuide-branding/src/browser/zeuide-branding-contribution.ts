@@ -1,0 +1,33 @@
+import { injectable, inject } from '@theia/core/shared/inversify';
+import { FrontendApplicationContribution, FrontendApplication } from '@theia/core/lib/browser';
+import { WindowTitleService } from '@theia/core/lib/browser/window/window-title-service';
+import { ILogger } from '@theia/core/lib/common/logger';
+
+export const ZEUIDE_PRODUCT_NAME = 'ZeuIDE';
+
+/**
+ * Frontend lifecycle contribution that stamps the ZeuIDE product name onto the
+ * window title. It sets the document title eagerly (before the workbench has a
+ * chance to render) and also feeds the branded name into Theia's
+ * {@link WindowTitleService} so the computed title stays consistent.
+ */
+@injectable()
+export class ZeuIDEBrandingContribution implements FrontendApplicationContribution {
+
+    @inject(ILogger)
+    protected readonly logger: ILogger;
+
+    @inject(WindowTitleService)
+    protected readonly windowTitleService: WindowTitleService;
+
+    initialize(): void {
+        // Earliest point we can influence the tab/window title.
+        document.title = ZEUIDE_PRODUCT_NAME;
+        this.windowTitleService.update({ appName: ZEUIDE_PRODUCT_NAME });
+    }
+
+    onStart(_app: FrontendApplication): void {
+        this.windowTitleService.update({ appName: ZEUIDE_PRODUCT_NAME });
+        this.logger.info(`ZeuIDE branding active — product "${ZEUIDE_PRODUCT_NAME}".`);
+    }
+}

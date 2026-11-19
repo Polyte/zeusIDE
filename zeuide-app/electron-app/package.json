@@ -1,0 +1,41 @@
+{
+  "private": true,
+  "name": "zeuide-electron-app",
+  "version": "0.1.0",
+  "description": "ZeuIDE desktop application (Eclipse Theia, electron target)",
+  "dependencies": {
+    "@theia/core": "1.58.4",
+    "@theia/editor": "1.58.4",
+    "@theia/electron": "1.58.4",
+    "@theia/filesystem": "1.58.4",
+    "@theia/markers": "1.58.4",
+    "@theia/messages": "1.58.4",
+    "@theia/monaco": "1.58.4",
+    "@theia/navigator": "1.58.4",
+    "@theia/outline-view": "1.58.4",
+    "@theia/preferences": "1.58.4",
+    "@theia/terminal": "1.58.4",
+    "@theia/workspace": "1.58.4",
+    "zeuide-branding": "0.1.0"
+  },
+  "devDependencies": {
+    "@theia/cli": "1.58.4",
+    "electron": "30.1.2",
+    "terser-webpack-plugin": "^5.3.10"
+  },
+  "theia": {
+    "target": "electron",
+    "frontend": {
+      "config": {
+        "applicationName": "ZeuIDE"
+      }
+    }
+  },
+  "scripts": {
+    "clean": "theia clean",
+    "build": "theia build --mode development",
+    "rebuild": "theia rebuild:electron",
+    "start": "theia start",
+    "watch": "theia build --watch --mode development"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "private": true,
+  "name": "zeuide-browser-app",
+  "version": "0.1.0",
+  "description": "ZeuIDE browser application (Eclipse Theia, browser target)",
+  "dependencies": {
+    "@theia/core": "1.58.4",
+    "@theia/editor": "1.58.4",
+    "@theia/filesystem": "1.58.4",
+    "@theia/markers": "1.58.4",
+    "@theia/messages": "1.58.4",
+    "@theia/monaco": "1.58.4",
+    "@theia/navigator": "1.58.4",
+    "@theia/outline-view": "1.58.4",
+    "@theia/preferences": "1.58.4",
+    "@theia/terminal": "1.58.4",
+    "@theia/workspace": "1.58.4",
+    "zeuide-branding": "0.1.0"
+  },
+  "devDependencies": {
+    "@theia/cli": "1.58.4",
+    "terser-webpack-plugin": "^5.3.10"
+  },
+  "theia": {
+    "target": "browser",
+    "frontend": {
+      "config": {
+        "applicationName": "ZeuIDE",
+        "preferences": {
+          "files.enableTrash": false
+        }
+      }
+    }
+  },
+  "scripts": {
+    "clean": "theia clean",
+    "build": "theia build --mode development",
+    "rebuild": "theia rebuild:browser",
+    "start": "theia start --port 3000 --hostname 127.0.0.1",
+    "watch": "theia build --watch --mode development"
+  }
+}
