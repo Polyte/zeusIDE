@@ -1,0 +1,35 @@
+{
+  "name": "@zeuide/security",
+  "version": "0.1.0",
+  "description": "Framework-agnostic security + privacy core for ZeuIDE: fail-closed cloud-egress policy + consent, local-only mode, secret scanner, workspace trust and an append-only audit log. The single enforcement point for \"never send code to cloud without permission\".",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "SECURITY-NOTES.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "~5.4.5",
+    "vitest": "^1.6.0"
+  }
+}

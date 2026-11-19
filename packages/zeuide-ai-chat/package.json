@@ -12,7 +12,8 @@
     "@theia/editor": "1.77.0",
     "@theia/monaco": "1.77.0",
     "@theia/monaco-editor-core": "1.108.201",
-    "@zeuide/ai-gateway": "0.1.0"
+    "@zeuide/ai-gateway": "0.1.0",
+    "@zeuide/security": "0.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
