@@ -324,3 +324,30 @@ peers added, esbuild build, all three old fixes dropped. **Yarn workspaces were
 kept** (they build cleanly on 1.77.0 — npm workspaces were not needed). The
 `phase-1-foundation` 1.58.4 baseline remains as the fallback. Awaiting review before
 merge.
+
+## ✅ Monorepo convergence state (2026-11-19) — branch `main`
+All parallel-agent work is merged, verified in-repo, and committed on `main`.
+
+| Package / piece | Phase | Status | In-repo verification |
+|---|---|---|---|
+| `zeuide-branding` + browser/electron apps | 1 | ✅ | builds + serves, HTTP 200, title ZeuIDE |
+| Theia 1.77.0 upgrade (Node 24, Electron 44, esbuild, react 19) | — | ✅ `main` | 1.58.4 kept as tag `baseline-theia-1.58.4` |
+| `@zeuide/ai-gateway` | 3 | ✅ | 41 passed / 1 skipped |
+| Phase 2 core IDE (scm, search, debug, task, output, keymaps, vsx-registry, plugin-ext/-vscode, …) | 2 | ✅ | esbuild 0 errors; serves 200; "Deploy batch of 32 accepted plugins"; modules bundled in src-gen |
+| `@zeuide/tools-core` (review/test/docs/security/SQL/debug) | 7 | ✅ (core logic) | 82 passed |
+| `@zeuide/indexer` (walk/chunk/embed/vector-search) | 5 | ✅ (core logic) | 39 passed |
+| `docs/ARCHITECTURE.md`, `docs/RESEARCH.md`, `docs/LANGUAGES.md` | — | ✅ | — |
+
+Total package tests: **162 passing, 1 skipped** (gateway 41/1 + tools-core 82 + indexer 39),
+all offline. Root `yarn install` links all 4 workspaces cleanly.
+
+### What's deliberately NOT done yet (honest)
+These phases are the Theia-coupled UI integration — they wire the standalone packages into the
+IDE and must be built sequentially on this foundation (they edit the shared app shell):
+- **Phase 4** — AI chat panel, inline Ctrl+K, completion provider (wire the gateway into Theia).
+- **Phase 6** — Agent mode (Ask/Edit/Agent), multi-file edits, diffs, checkpoints, approval gates.
+- **Phase 7 UI** — surface tools-core as commands/panels; **Phase 5 UI** — wire indexer + semantic search; live-model validation.
+- **Phase 8** — specialized agents, dashboard, model manager UI.
+- **Phase 9** — perf + security hardening + e2e tests. **Phase 10** — cross-OS packaging.
+Cloud provider adapters and all AI tool prompts are unit-tested but **not yet validated against
+a live model** (no local Ollama/LM Studio running in this environment).
