@@ -126,6 +126,92 @@ handles this.)
 - [x] Empty `packages/` and `docs/` dirs with `.gitkeep` for parallel-agent merges.
 - [x] `git init`, branch `phase-1-foundation`, initial commit.
 
+## Phase 2 — Core IDE surface — DONE (branch `phase-2-core-ide`)
+
+Added real, registered `@theia/*` feature packages (all pinned **exactly 1.77.0**) to
+**both** apps and rebuilt so they register. No mockups — every panel below is a compiled-in
+Theia contribution, verified by grepping the generated `src-gen`.
+
+### Packages added (both browser-app + electron-app)
+| Package | Feature surface |
+|---|---|
+| `@theia/scm` | Source Control panel (staging, diffs, SCM tree) |
+| `@theia/search-in-workspace` | Search panel — find/replace across files |
+| `@theia/file-search` | Quick file open (Ctrl+P) |
+| `@theia/output` | Output panel |
+| `@theia/debug` + `@theia/console` | Debug view + Debug Console (DAP) |
+| `@theia/task` + `@theia/process` | Tasks / build runner |
+| `@theia/keymaps` | Keyboard Shortcuts editor |
+| `@theia/vsx-registry` | Extensions marketplace (Open VSX) |
+| `@theia/plugin-ext` + `@theia/plugin-ext-vscode` | **VS Code extension host** (enables LSPs/extensions) |
+| `@theia/editor-preview` | Preview (single-click) editor tabs |
+| `@theia/bulk-edit` | Bulk/refactor edit preview |
+| `@theia/getting-started` | Welcome / getting-started page |
+
+### ⚠️ `@theia/git` is NOT available at 1.77.0 — important finding
+`@theia/git` was **removed from Theia after 1.60.2** (last published: `1.60.2`; nothing
+≥1.61). Theia dropped its native Git extension in favour of the **VS Code built-in `vscode.git`
+extension** running on the plugin host. So Git in ZeuIDE = `@theia/scm` (the SCM panel UI) +
+the bundled `vscode.git` / `vscode.git-base` built-ins (the actual Git provider). This is the
+current, correct Theia architecture — not a gap. (`@theia/scm-extra` is likewise gone at 1.77.0.)
+
+### Open VSX configuration (explicit)
+Open VSX is the registry (NOT the MS Marketplace). In Theia 1.77 it is already the default
+everywhere; ZeuIDE pins it explicitly:
+- **Runtime registry URL** — `VSX_REGISTRY_URL=https://open-vsx.org` prepended to each app's
+  `start` script. (Source: `@theia/vsx-registry/.../vsx-environment-impl.js` reads
+  `process.env['VSX_REGISTRY_URL']`, default `https://open-vsx.org`; browser-only env is
+  hardcoded to the same.)
+- **Build-time plugin download** — `theia download:plugins` uses `--api-url https://open-vsx.org/api`
+  (its built-in default, from `@theia/cli`).
+
+### Bundled VS Code built-ins (baseline language support)
+`theiaPlugins` in both apps lists **32** `vscode.*` built-ins (namespace `vscode`, version
+`1.95.3`) downloaded by `theia download:plugins` into `plugins/` (gitignored, ~174 MB) and
+deployed at runtime via `theia start --plugins=local-dir:plugins`. Covers Git, TS/JS, JSON,
+HTML, CSS, Markdown (+ their built-in language servers), and syntax grammars for Python, Go,
+Rust, C/C++, Java, PHP, C#, SQL, YAML, XML, Shell. Full LSPs install at runtime from Open VSX —
+see `docs/LANGUAGES.md` for per-language extension IDs and the MS-closed gaps
+(cpptools / Pylance / C# Dev Kit) with open alternatives.
+
+### Build + serve proof (captured)
+- `yarn install` clean with `PKG_CONFIG_PATH=$HOME/.local/x11-dev/.../pkgconfig` →
+  `native-keymap` compiled from source (`keymapping.node` built), `Done in 82.78s`.
+- **browser-app build** (esbuild): `[build/browser] Finished with 0 errors` +
+  `[build/node] Finished with 0 errors`.
+- **browser-app serve**: `Theia app listening on http://127.0.0.1:3000.`
+  - `curl -s http://127.0.0.1:3000/ -o /dev/null -w "%{http_code}"` → **200**
+  - `curl … | grep <title>` → **`<title>ZeuIDE</title>`**
+  - runtime plugin deploy log: **`Deploy batch of 32 accepted plugins`** (all built-ins loaded)
+  - stopped cleanly (post-stop curl → `000`).
+- **electron-app build** (esbuild): `[build/browser]`, `[build/node]`, `[build/electron]`
+  all `Finished with 0 errors`; `lib/backend/electron-main.js` produced (~8 MB).
+
+### Panels/contributions proven BUNDLED (not just declared)
+Grep of generated `src-gen/frontend/index.js` + `src-gen/backend/*.js` shows the frontend and
+backend modules of **all 15** added packages registered, e.g.
+`@theia/scm/.../scm-frontend-module`, `@theia/search-in-workspace/.../search-in-workspace-frontend-module`,
+`@theia/vsx-registry/.../vsx-registry-frontend-module`, `@theia/plugin-ext/lib/plugin-ext-frontend-module`,
+`@theia/plugin-ext-vscode/.../plugin-vscode-frontend-module`, `@theia/debug`, `@theia/task`,
+`@theia/output`, `@theia/keymaps`, `@theia/console`, `@theia/file-search`, `@theia/editor-preview`,
+`@theia/bulk-edit`, `@theia/getting-started` (+ electron adds `plugin-ext-frontend-electron-module`).
+
+### Honest notes / not verifiable headless
+- **Cannot click the UI headless** — no browser driver was used. Proof is: HTTP 200 + correct
+  `<title>`, the "listening" line, the "Deploy batch of 32 accepted plugins" line, and the
+  `src-gen` module registrations. The panels are compiled-in contributions; their visual
+  rendering was not screenshot-verified.
+- **Electron GUI not launched** (no display). Only the electron *build* is verified. Running
+  the desktop app still needs `yarn --cwd zeuide-app/electron-app rebuild` once (native modules
+  for Electron 44's ABI) — not run here.
+- **Full language servers (clangd, Pyright/pylsp, gopls, rust-analyzer, OmniSharp, JDT-LS) are
+  runtime-install, NOT bundled.** The extension host (`plugin-ext-vscode`) is functional so they
+  *can* be installed from Open VSX; none were installed/started headless. Bundled baseline =
+  grammars + the TS/JS/JSON/HTML/CSS/MD built-in servers only.
+- Two harmless startup warnings about `~/.theia/plugins` and `~/.theia/deployedPlugins` not
+  existing — those are the *user* plugin dirs (empty on a fresh machine); the app's own
+  `local-dir:plugins` deployed fine (the 32-plugin batch above).
+
 ## Build / run verification — Theia 1.58.4 baseline (historical, `phase-1-foundation`)
 
 > Superseded by the 1.77.0 re-verification above. Kept for the fallback baseline.
