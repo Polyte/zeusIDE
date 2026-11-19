@@ -121,3 +121,27 @@ sudo apt install libxkbfile-dev
   `yarn --cwd zeuide-app/electron-app rebuild` once (native modules rebuilt for
   Electron's ABI) — not run here.
 - `yarn install` must pass `--ignore-engines` (see fixes above); documented.
+
+## Wave 1 convergence — DONE (parallel agents merged in)
+Built in parallel in isolated sibling dirs, then merged into this repo and re-verified here.
+- [x] `packages/zeuide-ai-gateway` (`@zeuide/ai-gateway`) — standalone provider-agnostic
+      AI gateway (Phase 3 core). Ollama + OpenAI-compatible (LM Studio/llama.cpp/vLLM/
+      OpenRouter/Groq/GitHub Models/HF) + Gemini adapters; streaming, timeout, AbortSignal
+      cancellation, automatic fallback, SecretStore abstraction. Linked as a yarn workspace.
+      **Verified in-repo:** `yarn workspace @zeuide/ai-gateway build` (tsc strict) OK;
+      `test` → **40 passed / 2 skipped** (2 = live-Ollama integration, auto-skips offline).
+- [x] `docs/ARCHITECTURE.md` — 733-line blueprint, 11 sections, 7 Mermaid diagrams.
+- [x] `docs/RESEARCH.md` — web-verified (2026-11-19) provider/Open-VSX/vector-DB research.
+
+### Gateway honest TODO (from GATEWAY-NOTES.md)
+OS-keychain SecretStore (belongs in Theia layer); retry/backoff on 429/5xx; agentic
+tool-execution loop (above the gateway). Cloud adapters are unit-tested to documented wire
+shapes but **NOT yet verified against live cloud endpoints** — only Ollama + local
+OpenAI-compatible are fully validated paths.
+
+## ⚠️ Decision pending for next step — Theia version
+Web research (`docs/RESEARCH.md`) found current stable is **Theia 1.77.0** (2025-11-05),
+~19 minors newer than the 1.58.4 baseline, and that Theia moved its build to **npm** in
+1.58.0 with **Node 24** officially supported. Plan: keep this 1.58.4 baseline as the proven
+foundation, then bump to 1.77.x + Node 24 + npm as the first step of Phase 2 (same scaffold,
+mostly package.json + rebuild). Awaiting user go/no-go on the bump vs. staying on 1.58.4.
