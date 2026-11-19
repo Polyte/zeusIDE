@@ -28,23 +28,32 @@ dependency; the Theia backend constructs disk-backed implementations.
 | Backend service | Guard wired? | Notes |
 |---|---|---|
 | `zeuide-ai-chat` (`zeu-ai-service.ts`) | **YES** | `requireEgressAllowed` + `SecretScanner.scan` before every chat/completion dispatch; local-only + consent RPC + commands. The reference integration. |
-| `zeuide-agent-mode` (`gateway-chat-runner.ts`) | **documented TODO** | Add the same one-line guard before the gateway `chat(...)` call. See below. |
-| `zeuide-ai-tools` (`zeu-tools-gateway.ts`) | **documented TODO** | Add the guard in the `chatRunner` adapter and in the embeddings path. See below. |
+| `zeuide-agent-mode` (`gateway-chat-runner.ts`) | **YES** | `enforceEgress` wired: the `GatewayChatRunner` calls an injected `egressGuard` once at the top of `run()`, before BOTH the streaming and the non-streaming Ollama path — so no socket opens for a blocked request. |
+| `zeuide-ai-tools` (`zeu-tools-gateway.ts`) | **YES** | `enforceEgress` guards BOTH adapters: `chatRunner().run` before `gw.chatTask`, and `embeddingProvider().embed` before `gw.embedTask`. |
 
-### The exact guard to add (agent-mode / ai-tools)
+Proven by `scripts/egress-guard-proof.mjs` (21 checks: local passes, cloud
+blocked fail-closed, consent allows, local-only overrides, secret scan fires,
+plus a structural grep of the compiled backends).
 
-```ts
-import { EgressPolicy, SecretScanner, isLocalProvider } from '@zeuide/security';
+### The guard (now wired in agent-mode / ai-tools)
 
-// once, shared instance (ideally a single backend-wide EgressPolicy):
-const isLocal = isLocalProvider(provider.id, baseUrl);
-egress.requireEgressAllowed(provider.id, isLocal, { task, messageCount: messages.length });
-// optional: run secretScanner.scan over the assembled outbound messages and
-// block/warn per policy before dispatch.
-```
+Each service holds its own `EgressPolicy` + `InMemoryConsentStore` + `AuditLog` +
+`SecretScanner` and an `enforceEgress(outbound, count, task)` that mirrors
+`zeu-ai-service`: `requireEgressAllowed` (throws `EgressDeniedError` for
+cloud-without-consent / local-only), then `SecretScanner.scan` (block/warn per
+policy on cloud; local is scanned for audit but never blocked). `configure()`
+reads the new optional `localOnly` / `secretScanPolicy` config fields. It is
+invoked immediately before the gateway dispatch:
 
-This belongs immediately before the gateway call in
-`gateway-chat-runner.ts#run` and in `zeu-tools-gateway.ts`'s chat/embed adapters.
+- `gateway-chat-runner.ts#run` calls the injected `egressGuard(req)` — one choke
+  point covering the streaming and non-streaming paths.
+- `zeu-tools-gateway.ts` calls `enforceEgress` inside both `chatRunner().run`
+  (before `gw.chatTask`) and `embeddingProvider().embed` (before `gw.embedTask`).
+
+Still open (below): a **single** backend-wide `EgressPolicy`/`ConsentStore` shared
+across all three services, so one consent grant covers chat, agent and tools —
+today each service has its own in-memory instance, so cloud consent granted in
+ai-chat does not (yet) carry to agent-mode / ai-tools.
 
 ## Honest TODO
 

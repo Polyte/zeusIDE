@@ -61,6 +61,15 @@ export interface GatewayChatRunnerOptions {
     ollamaBaseUrl?: string;
     /** Whether the active provider is Ollama-family (uses the non-stream path). */
     ollama?: boolean;
+    /**
+     * Fail-closed egress guard, invoked ONCE before any provider dispatch (both
+     * the streaming and the non-streaming Ollama path). It must THROW
+     * (e.g. `EgressDeniedError` / `SecretExposureError`) to block the request;
+     * returning normally allows it. Supplied by the backend service, which owns
+     * the single `EgressPolicy`/`SecretScanner` — this adapter stays free of any
+     * consent/secret logic of its own.
+     */
+    egressGuard?: (req: ChatRequest) => void;
 }
 
 export class GatewayChatRunner implements ChatRunner {
@@ -70,6 +79,9 @@ export class GatewayChatRunner implements ChatRunner {
     ) {}
 
     async *run(req: ChatRequest, opts?: ChatRunOpts): AsyncIterable<ChatChunk> {
+        // Fail-closed security pre-flight BEFORE any socket is opened. Throws to
+        // block (cloud without consent, local-only mode, or an exposed secret).
+        this.opts.egressGuard?.(req);
         const hasTools = Array.isArray(req.tools) && req.tools.length > 0;
         if (hasTools && this.opts.ollama && this.opts.ollamaBaseUrl) {
             yield* this.runOllamaNonStreaming(req, opts);

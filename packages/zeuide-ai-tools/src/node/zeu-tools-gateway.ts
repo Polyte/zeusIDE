@@ -34,6 +34,14 @@ import {
 } from '@zeuide/ai-gateway';
 import type { EmbeddingProvider } from '@zeuide/indexer';
 import type { ChatRunner, ChatRequest as ToolsChatRequest, ChatChunk as ToolsChatChunk } from '@zeuide/tools-core';
+import {
+    EgressPolicy,
+    InMemoryConsentStore,
+    AuditLog,
+    SecretScanner,
+    isLocalProvider,
+    SecretExposureError,
+} from '@zeuide/security';
 import { AIToolsConfig } from '../common/protocol';
 
 /** Chat/analysis model used when the provider lists nothing and the user has
@@ -63,13 +71,65 @@ export class ZeuToolsGateway {
 
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
 
+    // --- security: fail-closed egress gate + secret scan (mirrors ai-chat) ---
+    protected readonly audit = new AuditLog();
+    protected readonly consent = new InMemoryConsentStore();
+    protected readonly egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'ai-tools' });
+    protected readonly secretScanner = new SecretScanner();
+    protected secretScanPolicy: 'off' | 'warn' | 'block' = 'warn';
+
     configure(config: AIToolsConfig): void {
         this.config = config;
+        this.egress.setLocalOnly(Boolean(config.localOnly));
+        this.secretScanPolicy = config.secretScanPolicy ?? 'warn';
         this.rebuild();
         this.logger.info(
             `[zeuide-tools] configured provider=${config.provider} model=${config.model || '(auto)'} ` +
-            `embedModel=${this.embedModel()} baseUrl=${config.baseUrl || '(default)'}`
+            `embedModel=${this.embedModel()} baseUrl=${config.baseUrl || '(default)'} ` +
+            `localOnly=${this.egress.isLocalOnly()} secretScan=${this.secretScanPolicy}`
         );
+    }
+
+    /** Provider id as the egress gate sees it. */
+    protected activeProviderId(): string {
+        return this.primaryProvider?.id || this.config.provider;
+    }
+
+    /**
+     * Fail-closed security pre-flight for an outbound model call (chat OR
+     * embeddings). Mirrors `zeu-ai-service.enforceEgress`: the egress gate throws
+     * `EgressDeniedError` for cloud-without-consent or local-only mode (local
+     * providers pass), then the secret scanner blocks/warns per policy on cloud
+     * calls. Invoked immediately before the gateway dispatch.
+     */
+    protected enforceEgress(outbound: string, messageCount: number, task: string): void {
+        const providerId = this.activeProviderId();
+        const isLocal = isLocalProvider(providerId, this.baseUrl());
+
+        this.egress.requireEgressAllowed(providerId, isLocal, {
+            task,
+            messageCount,
+            byteLength: Buffer.byteLength(outbound, 'utf8'),
+        });
+
+        if (this.secretScanPolicy === 'off') {
+            return;
+        }
+        const findings = this.secretScanner.scan(outbound);
+        if (findings.length === 0) {
+            return;
+        }
+        const kinds = [...new Set(findings.map(f => f.kind))];
+        if (isLocal) {
+            this.logger.info(`[zeuide-tools] secret scan (local ${providerId}, ${task}): ${findings.length} finding(s) [${kinds.join(', ')}] — not blocked (local).`);
+            return;
+        }
+        if (this.secretScanPolicy === 'block') {
+            this.audit.record({ actor: 'ai-tools', action: 'secret.block', target: providerId, decision: 'block', detail: { count: findings.length, kinds, task } });
+            throw new SecretExposureError(findings.length, kinds);
+        }
+        this.audit.record({ actor: 'ai-tools', action: 'secret.warn', target: providerId, decision: 'info', detail: { count: findings.length, kinds, task } });
+        this.logger.warn(`[zeuide-tools] secret scan (cloud ${providerId}, ${task}): ${findings.length} finding(s) [${kinds.join(', ')}] — sending per 'warn' policy.`);
     }
 
     /** Chat/analysis model id (explicit > config > fallback). */
@@ -168,8 +228,12 @@ export class ZeuToolsGateway {
         const gw = this.gateway();
         const model = this.embedModel();
         return {
-            embed: (req, opts) =>
-                gw.embedTask({ model: req.model || model, input: req.input }, opts)
+            embed: (req, opts) => {
+                const inputs = Array.isArray(req.input) ? req.input : [req.input];
+                // Fail-closed gate + secret scan before embeddings leave the process.
+                this.enforceEgress(inputs.join('\n'), inputs.length, 'embeddings');
+                return gw.embedTask({ model: req.model || model, input: req.input }, opts);
+            }
         };
     }
 
@@ -182,12 +246,15 @@ export class ZeuToolsGateway {
         const gw = this.gateway();
         const model = this.chatModel();
         return {
-            run: (req: ToolsChatRequest, opts): AsyncIterable<ToolsChatChunk> =>
-                gw.chatTask(
+            run: (req: ToolsChatRequest, opts): AsyncIterable<ToolsChatChunk> => {
+                // Fail-closed gate + secret scan before any socket is opened.
+                this.enforceEgress(req.messages.map(m => m.content).join('\n'), req.messages.length, task);
+                return gw.chatTask(
                     task,
                     { ...(req as unknown as GatewayChatRequest), model },
                     opts
-                ) as AsyncIterable<ToolsChatChunk>
+                ) as AsyncIterable<ToolsChatChunk>;
+            }
         };
     }
 }

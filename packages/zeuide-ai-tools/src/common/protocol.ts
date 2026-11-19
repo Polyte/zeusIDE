@@ -34,6 +34,10 @@ export interface AIToolsConfig {
     baseUrl: string;
     /** Embeddings model for the semantic index; empty means the default. */
     embedModel: string;
+    /** Local-only mode: block ALL cloud egress regardless of consent. Default false. */
+    localOnly?: boolean;
+    /** Secret-scan policy for outbound (cloud) payloads. Default 'warn'. */
+    secretScanPolicy?: 'off' | 'warn' | 'block';
 }
 
 // --------------------------------------------------------------------------

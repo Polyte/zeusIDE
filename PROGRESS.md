@@ -1096,3 +1096,47 @@ Linux, Electron 44.9.1, electron-builder 24.13.3:
 - **deb package name** is `zeuide-electron-app` (from the npm package name);
   renaming to a plain `zeuide` would ripple through workspace references, so it
   was left — the binary, desktop id and icons are all `zeuide`.
+
+## ✅ Phase 9 follow-up — egress guard wired into agent-mode + ai-tools (2026-11-19)
+
+Closes the Phase 9 "documented-TODO one-line guard": the fail-closed egress gate
++ secret scan (previously enforced only in `zeuide-ai-chat`) now also guards the
+agent-mode and ai-tools backends. Both compile clean; proven by a new script.
+
+- **`zeuide-agent-mode`.** `@zeuide/security` added as a dependency. The service
+  now holds its own `EgressPolicy` + `InMemoryConsentStore` + `AuditLog` +
+  `SecretScanner` and an `enforceEgress(messages, task)` that mirrors
+  `zeu-ai-service`. `GatewayChatRunner` gained an injected `egressGuard` called
+  once at the top of `run()` — covering BOTH the streaming (`provider.chat`) and
+  the non-streaming Ollama (`/api/chat` fetch) paths, so a blocked request opens
+  no socket. `configure()` reads new optional `localOnly` / `secretScanPolicy`
+  config fields.
+- **`zeuide-ai-tools`.** Same dependency + instances. `enforceEgress` now guards
+  BOTH gateway adapters: `chatRunner().run` before `gw.chatTask`, and
+  `embeddingProvider().embed` before `gw.embedTask` (embeddings of source can
+  carry secrets to cloud too).
+- **Config.** `ZeuAgentConfig` and `AIToolsConfig` gained optional
+  `localOnly?: boolean` + `secretScanPolicy?: 'off'|'warn'|'block'`
+  (backward-compatible; default `localOnly=false`, `secretScanPolicy='warn'`).
+
+### Verify (actually run)
+- `yarn --cwd packages/zeuide-agent-mode build` and `…/zeuide-ai-tools build` →
+  `tsc -b` **0 errors**.
+- **`node scripts/egress-guard-proof.mjs`** → **EGRESS GUARD PROOF PASSED, 21/21**:
+  for each actor (agent-mode, ai-tools) local passes, cloud is blocked
+  fail-closed (`EgressDeniedError`) before dispatch, consent then allows,
+  local-only overrides consent, a planted AWS-shaped key triggers
+  `SecretExposureError` on cloud `block` but never on local — plus a structural
+  grep confirming the guard is on the real compiled call path
+  (`egressGuard`/`enforceEgress` before `chatTask`/`embedTask`).
+
+### Still open (unchanged from Phase 9)
+- **Single backend-wide `EgressPolicy`/`ConsentStore`.** Each of the three
+  services still holds its own in-memory instance, so a cloud consent granted in
+  ai-chat does not carry to agent-mode / ai-tools. A shared `zeuide-security`
+  backend DI binding is the clean end state.
+- **Disk/keychain persistence** of consent + trust + audit (adapters defined,
+  Node bindings to `.zeuide/` still TODO).
+- **Config plumbing.** `localOnly`/`secretScanPolicy` are honoured by the
+  backends; pushing them from the frontend preferences into the agent-mode /
+  ai-tools `configure()` RPC (as ai-chat already does) is a small follow-up.

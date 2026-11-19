@@ -18,6 +18,7 @@
     "@theia/workspace": "1.77.0",
     "@zeuide/ai-gateway": "0.1.0",
     "@zeuide/indexer": "0.1.0",
+    "@zeuide/security": "0.1.0",
     "@zeuide/tools-core": "0.1.0"
   },
   "devDependencies": {
