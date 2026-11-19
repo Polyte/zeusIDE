@@ -447,3 +447,26 @@ chat header shows `(mock)` so nothing masquerades as a model). Live validation h
   specialisation; could use model-specific fill-in-middle formats and acceptance telemetry.
 - **Token accounting**: usage is captured per request but not yet aggregated into a dashboard.
 - Chat history is in-widget only (not persisted); no multi-conversation management yet.
+
+## ✅ Update — Phase 4 + Agent-engine on `main` (2026-11-19)
+- **Phase 4 (AI chat / inline Ctrl+K / completion)** merged. `packages/zeuide-ai-chat` — real
+  Theia extension, gateway wired BACKEND-ONLY over RPC (client-callback streaming). Verified
+  in-repo: esbuild 0 errors; serves HTTP 200 (ZeuIDE); **security split proven** (frontend 0
+  gateway markers / backend 48); **LIVE Ollama stream** through the gateway returns "PONG"
+  (qwen2.5:0.5b), health ok. Honest TODO: side-by-side diff preview, cloud-key UI/keychain,
+  completion tuning, token-usage dashboard, chat history persistence.
+- **`@zeuide/agents-core` (Phase 6/8 core)** merged — standalone orchestration engine:
+  tool registry + 6 port-only tools, change-set checkpoint/rollback, Ask/Edit/Agent modes +
+  approval gates, 8 specialized agents, orchestrator loop (events, budgets, cancel, retry),
+  planner. 46 tests. Real FS/shell/UI + live-model validation deferred to the Theia wiring.
+
+### Current `main` — 6 packages, 209 package tests passing
+`zeuide-branding` · `zeuide-ai-gateway` (42) · `zeuide-tools-core` (82) · `zeuide-indexer` (39)
+· `zeuide-agents-core` (46) · `zeuide-ai-chat` (Theia integration, live-verified).
+IDE foundation (Theia 1.77, Phase 2 panels) builds + serves. baseline-theia-1.58.4 tag = fallback.
+
+### Remaining (Theia-coupled, sequential — each edits the app shell)
+- Wire `zeuide-agents-core` into a Theia **Agent Mode** panel (approval UI, diffs, checkpoints) — Phase 6 UI.
+- Wire `zeuide-indexer` + `zeuide-tools-core` as panels/commands (semantic search, review/test/docs) — Phase 5/7 UI.
+- Developer **dashboard** + **model manager** UI — Phase 8.
+- Perf + security hardening + e2e — Phase 9. Cross-OS packaging (deb/AppImage/Windows/macOS) — Phase 10.
