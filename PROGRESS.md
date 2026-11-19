@@ -2,25 +2,106 @@
 
 Living status document. Updated as phases land.
 
-## Pinned toolchain
+## Pinned toolchain (current — Theia 1.77.0, `theia-1.77-upgrade` branch)
 
 | Component | Pinned version | How |
 |-----------|----------------|-----|
-| Node      | **20.20.2** (LTS 20) | `nvm` installed into `$HOME` (`nvm install 20`) |
-| npm       | 10.8.2 (bundled with Node 20) | — |
-| Yarn      | **1.22.22** (classic) | `npm i -g yarn@1.22.22` under Node 20 |
-| Eclipse Theia | **1.58.4** (all `@theia/*` + `@theia/cli`) | pinned exactly in every app/extension `package.json` |
-| Electron  | **30.1.2** | matches `@theia/electron@1.58.4` peer dependency |
+| Node      | **24.22.3** (system default) | `~/.local/bin/node` — no nvm needed; Theia 1.58+ supports Node 24 |
+| npm       | 11.19.1 (bundled with Node 24) | — |
+| Yarn      | **1.22.22** (classic) | `npm i -g yarn@1.22.22` (user prefix `~/.local`) |
+| Eclipse Theia | **1.77.0** (all `@theia/*` + `@theia/cli`) | pinned exactly in every app/extension `package.json` |
+| Electron  | **44.9.1** | matches `@theia/electron@1.77.0` peer dependency (`electron: 44.9.1`) |
+| React     | **^19.0.0** (react + react-dom) | **new in 1.77**: `@theia/core` moved react/react-dom to *peerDependencies* (^19) — the consuming apps must now provide them |
 
-Node 24 (system default at `~/.local/bin/node`) is intentionally bypassed — too
-new for Theia's native build. Activate the toolchain in a fresh shell with:
-`export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && nvm use 20`.
+**1.77.0 is the latest stable on the `latest` dist-tag** (released 2025-11-05; no
+`1.77.x` patch exists yet — only `1.77.0` and pre-release `1.77.0-next.*`). All
+`@theia/*` packages release in lockstep, so 1.77.0 resolves consistently across
+core, monaco, editor, filesystem, workspace, navigator, terminal, preferences,
+messages, markers, outline-view, cli and electron.
 
-### Why Theia 1.58.4
-Mature, well-tested point on the 1.5x line with clean Node 20 + Yarn 1 + webpack 5
-support. All `@theia/*` packages are released in lockstep, so 1.58.4 resolves
-consistently across core, monaco, editor, filesystem, workspace, navigator,
-terminal, preferences, messages, markers, outline-view, cli and electron.
+Node 24 is now the supported runtime (the old Node-20-via-nvm bypass is gone).
+`.nvmrc` is `24`. Yarn **workspaces were kept** — they install and build cleanly
+on 1.77.0, so there was no need to switch the repo to npm workspaces.
+
+### Historical baseline (kept on `phase-1-foundation` as fallback)
+Theia **1.58.4** on Node **20.20.2** (nvm), Electron **30.1.2**, webpack-5 bundling.
+Left untouched for rollback.
+
+## Theia 1.58.4 → 1.77.0 upgrade — DONE (branch `theia-1.77-upgrade`)
+
+Branched off `phase-1-foundation` (`a4d5ee9`). `phase-1-foundation` untouched.
+
+### What the upgrade changed
+- Bumped every `@theia/*` + `@theia/cli` from `1.58.4` → **`1.77.0`** (lockstep) in
+  root-consumed app/extension `package.json`s (browser-app, electron-app, branding).
+- Electron `30.1.2` → **`44.9.1`** (the `@theia/electron@1.77.0` peer).
+- Node: dropped the nvm/Node-20 bypass; now uses the **system Node 24.22.3**.
+  `.nvmrc` 20 → **24**. Root `engines.node` `">=18 <21"` → `">=20"`.
+- **Added `react@^19` + `react-dom@^19`** (deps) and `@types/react@^19` +
+  `@types/react-dom@^19` (devDeps) to both apps. In 1.58 react was a direct dep of
+  `@theia/core`; in 1.77 it is a **peerDependency (^19)**, so the apps must supply it.
+- **Build system migrated webpack → esbuild** (Theia removed webpack bundling in
+  1.75.0). `theia build` now generates `esbuild.mjs` + `gen-esbuild.*.mjs` and
+  ignores the old `webpack.config.js`. Deleted the obsolete tracked
+  `webpack.config.js` from both apps; now track the new user-editable
+  `esbuild.mjs` instead; `.gitignore` now also ignores `gen-esbuild*.mjs`.
+- Kept **yarn workspaces** (install + build + serve all clean on 1.77.0 — no reason
+  to churn to npm workspaces).
+- **Branding extension required NO code changes.** All APIs it uses are unchanged in
+  1.77.0: `ColorContribution.registerColors(ColorRegistry)`, `Color`,
+  `FrontendApplicationContribution`, `WindowTitleService.update({ appName })`
+  (signature `update(Record<string, string|undefined>)`, `appName` title part still
+  present), `ILogger`. Clean `tsc -b` under TS strict → 0 errors.
+
+### The three 1.58-era fixes — re-evaluated on 1.77.0
+1. **`--ignore-engines` on `yarn install`** — **DROPPED.** It was only needed because
+   a transitive `node-abi` declared `node >=22.12.0` while we ran Node 20. On Node 24
+   that engine constraint is satisfied, so `yarn install` (no flag) succeeds.
+2. **`terser-webpack-plugin` in both apps** — **DROPPED.** It existed to satisfy the
+   1.58 webpack node config. 1.77 builds with **esbuild** (no webpack), so the plugin
+   is unreferenced. Removed from both apps; build still 0 errors.
+3. **`resolutions: { "@vscode/ripgrep": "1.15.11" }`** — **DROPPED (was actively
+   harmful on 1.77).** 1.77's new `@theia/bundle-plugin` esbuild step resolves the
+   platform package `@vscode/ripgrep-linux-x64`, which only exists in `@vscode/ripgrep`
+   `>=1.18.0`. Forcing `1.15.11` made the esbuild step fail
+   (`Could not resolve path of module: @vscode/ripgrep-linux-x64`). Removing the
+   resolution lets `@theia/file-search` pull `@vscode/ripgrep@1.18.0` + its platform
+   package, and the bundle step succeeds.
+
+   → **All three old fixes are now obsolete and were removed.**
+
+### New fix introduced by the upgrade
+- **react/react-dom ^19 added to both apps** (see above) — the one genuinely new
+  requirement, caused by `@theia/core` moving react to a peer dependency in 1.77.
+
+### Environment note (unchanged from baseline, still required)
+`native-keymap@2.5.0` still compiles from source and needs `xkbfile.pc`. The same
+no-root workaround is in place (`$HOME/.local/x11-dev` with a prefix-rewritten
+`xkbfile.pc`); build run with
+`PKG_CONFIG_PATH=$HOME/.local/x11-dev/usr/lib/x86_64-linux-gnu/pkgconfig`. A normal
+dev machine should just `sudo apt install libxkbfile-dev`.
+
+### Re-verification proof (actually run on this machine, Node 24.22.3)
+- **`yarn install`** (no `--ignore-engines`) — SUCCEEDS; prepare builds branding.
+- **`yarn --cwd zeuide-app/browser-app build`** — SUCCEEDS
+  (esbuild: `[build/browser] Finished with 0 errors`, `[build/node] Finished with 0
+  errors`). Note: on 1.77 the success phrase is esbuild's "Finished with 0 errors",
+  not webpack's "compiled successfully".
+- **`yarn --cwd zeuide-app/browser-app start`** — SERVES. Captured:
+  ```
+  core:BackendApplication INFO Theia app listening on http://127.0.0.1:3000.
+  ```
+  `curl -s http://127.0.0.1:3000/ -o /dev/null -w "%{http_code}"` → **200**, and
+  `curl -s http://127.0.0.1:3000/ | grep -o '<title>[^<]*</title>'` →
+  **`<title>ZeuIDE</title>`**. Branding frontend module confirmed bundled into
+  `src-gen/frontend/index.js`. Server stopped cleanly afterward (port closed).
+- **`yarn --cwd zeuide-app/electron-app build`** — SUCCEEDS (browser + node +
+  electron targets, 0 errors; `lib/backend/electron-main.js` produced; Electron
+  44.9.1 + ffmpeg installed). GUI launch NOT verifiable headless (no display).
+- **`yarn workspace @zeuide/ai-gateway build`** — OK (tsc strict). **`test`** →
+  **41 passed / 1 skipped, 0 failing** (gateway code unchanged; the previously
+  2-skipped live-Ollama suite ran 1 of its 2 cases in this environment — still no
+  failures). Expected baseline was 40 passed / 2 skipped.
 
 ### Native build tooling (Phase 0 check)
 All present, no sudo needed: `python3 3.13.5`, `make 4.4.1`, `g++ 14.2.0`,
@@ -45,7 +126,9 @@ handles this.)
 - [x] Empty `packages/` and `docs/` dirs with `.gitkeep` for parallel-agent merges.
 - [x] `git init`, branch `phase-1-foundation`, initial commit.
 
-## Build / run verification (actually run on this machine)
+## Build / run verification — Theia 1.58.4 baseline (historical, `phase-1-foundation`)
+
+> Superseded by the 1.77.0 re-verification above. Kept for the fallback baseline.
 
 - **`yarn install`** — SUCCEEDS. Native modules compiled: `native-keymap`,
   `node-pty`, `keytar`, `drivelist` (all `*.node` present).
@@ -75,14 +158,16 @@ handles this.)
    Theia 1.58's native webpack plugin resolves directly. 1.15.11 has no `exports`
    field, so `./bin/rg` resolves.
 
-## Exact commands
+## Exact commands (current — Theia 1.77.0, Node 24)
 
 ```bash
-# Activate toolchain (fresh shell)
-export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh" && nvm use 20
+# Toolchain: just use the system Node 24 (no nvm). Ensure yarn classic is on PATH:
+export PATH="$HOME/.local/bin:$PATH"          # npm i -g yarn@1.22.22 (user prefix ~/.local)
+# native-keymap needs xkbfile.pc — on a normal machine: sudo apt install libxkbfile-dev
+export PKG_CONFIG_PATH="$HOME/.local/x11-dev/usr/lib/x86_64-linux-gnu/pkgconfig:$PKG_CONFIG_PATH"
 
-# Install everything (also builds the branding extension)
-yarn install --ignore-engines
+# Install everything (also builds the branding extension). No --ignore-engines needed.
+yarn install
 
 # Browser target
 yarn --cwd zeuide-app/browser-app build
@@ -117,10 +202,15 @@ sudo apt install libxkbfile-dev
 
 ## Honest caveats / not verifiable headless
 - The **electron GUI cannot be launched** in this environment (no display); only
-  the electron **build** is verified. Running the desktop app also requires
-  `yarn --cwd zeuide-app/electron-app rebuild` once (native modules rebuilt for
-  Electron's ABI) — not run here.
-- `yarn install` must pass `--ignore-engines` (see fixes above); documented.
+  the electron **build** is verified (0 errors, `electron-main.js` produced).
+  Running the desktop app also requires `yarn --cwd zeuide-app/electron-app rebuild`
+  once (native modules rebuilt for Electron 44's ABI) — not run here.
+- The served HTML `<title>` is `ZeuIDE` (from `applicationName` + the branding
+  module, which is confirmed bundled). The branding's runtime side-effects — the
+  accent-color repaint and the `WindowTitleService.update` / "ZeuIDE branding active"
+  frontend log — execute in the browser and were **not** inspected headlessly (no
+  browser driver used); the extension compiles and is loaded, and the APIs it calls
+  exist unchanged in 1.77.0.
 
 ## Wave 1 convergence — DONE (parallel agents merged in)
 Built in parallel in isolated sibling dirs, then merged into this repo and re-verified here.
@@ -129,7 +219,9 @@ Built in parallel in isolated sibling dirs, then merged into this repo and re-ve
       OpenRouter/Groq/GitHub Models/HF) + Gemini adapters; streaming, timeout, AbortSignal
       cancellation, automatic fallback, SecretStore abstraction. Linked as a yarn workspace.
       **Verified in-repo:** `yarn workspace @zeuide/ai-gateway build` (tsc strict) OK;
-      `test` → **40 passed / 2 skipped** (2 = live-Ollama integration, auto-skips offline).
+      `test` → **40 passed / 2 skipped** baseline (2 = live-Ollama integration, auto-skips
+      offline). Re-run after the 1.77 upgrade (gateway code unchanged): **41 passed / 1
+      skipped, 0 failing** on Node 24.
 - [x] `docs/ARCHITECTURE.md` — 733-line blueprint, 11 sections, 7 Mermaid diagrams.
 - [x] `docs/RESEARCH.md` — web-verified (2026-11-19) provider/Open-VSX/vector-DB research.
 
@@ -139,9 +231,10 @@ tool-execution loop (above the gateway). Cloud adapters are unit-tested to docum
 shapes but **NOT yet verified against live cloud endpoints** — only Ollama + local
 OpenAI-compatible are fully validated paths.
 
-## ⚠️ Decision pending for next step — Theia version
-Web research (`docs/RESEARCH.md`) found current stable is **Theia 1.77.0** (2025-11-05),
-~19 minors newer than the 1.58.4 baseline, and that Theia moved its build to **npm** in
-1.58.0 with **Node 24** officially supported. Plan: keep this 1.58.4 baseline as the proven
-foundation, then bump to 1.77.x + Node 24 + npm as the first step of Phase 2 (same scaffold,
-mostly package.json + rebuild). Awaiting user go/no-go on the bump vs. staying on 1.58.4.
+## ✅ Theia version decision — RESOLVED
+The 1.58.4 → **1.77.0** upgrade is done on branch `theia-1.77-upgrade` (see the
+"Theia 1.58.4 → 1.77.0 upgrade" section above). Node 24, Electron 44.9.1, react 19
+peers added, esbuild build, all three old fixes dropped. **Yarn workspaces were
+kept** (they build cleanly on 1.77.0 — npm workspaces were not needed). The
+`phase-1-foundation` 1.58.4 baseline remains as the fallback. Awaiting review before
+merge.

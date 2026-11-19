@@ -4,16 +4,13 @@
   "version": "0.1.0",
   "description": "ZeuIDE - an AI-native IDE built on Eclipse Theia",
   "engines": {
-    "node": ">=18 <21",
+    "node": ">=20",
     "yarn": "^1.22.0"
   },
   "workspaces": [
     "zeuide-app/*",
     "packages/*"
   ],
-  "resolutions": {
-    "@vscode/ripgrep": "1.15.11"
-  },
   "scripts": {
     "prepare": "yarn --cwd packages/zeuide-branding build",
     "build:browser": "yarn --cwd zeuide-app/browser-app build",
