@@ -466,7 +466,136 @@ chat header shows `(mock)` so nothing masquerades as a model). Live validation h
 IDE foundation (Theia 1.77, Phase 2 panels) builds + serves. baseline-theia-1.58.4 tag = fallback.
 
 ### Remaining (Theia-coupled, sequential — each edits the app shell)
-- Wire `zeuide-agents-core` into a Theia **Agent Mode** panel (approval UI, diffs, checkpoints) — Phase 6 UI.
+- ~~Wire `zeuide-agents-core` into a Theia **Agent Mode** panel~~ — **DONE, see Phase 6 UI below.**
 - Wire `zeuide-indexer` + `zeuide-tools-core` as panels/commands (semantic search, review/test/docs) — Phase 5/7 UI.
 - Developer **dashboard** + **model manager** UI — Phase 8.
 - Perf + security hardening + e2e — Phase 9. Cross-OS packaging (deb/AppImage/Windows/macOS) — Phase 10.
+
+## ✅ Phase 6 UI — Agent Mode (`packages/zeuide-agent-mode`, branch `phase-6-agent-mode`, 2026-11-19)
+
+Wires the tested `@zeuide/agents-core` orchestration engine into Theia 1.77 with **REAL**
+filesystem / command / approval port implementations, backed by `@zeuide/ai-gateway`. No fake
+responses, no dead buttons, no auto-executing effects. Added to both apps (browser + electron).
+
+### Backend-only design (same security model as Phase 4)
+Everything heavy runs in the Theia **backend (node)** process; the frontend is a thin RPC panel.
+- **Modules**: frontend `lib/browser/agent-mode-frontend-module`, backend
+  `lib/node/agent-mode-backend-module`. One backend service instance per RPC connection
+  (client-callback streaming + per-connection approval map + task sessions).
+- **Shared RPC contract** (`src/common/agent-protocol.ts`) — plain data only; imports NO engine
+  or gateway code, so the frontend bundle never sees provider/effect code or keys. Service:
+  `configure` · `getStatus` · `listAgents` · `startTask(taskId, {agentId, mode, prompt})` →
+  streams events · `approve(actionId, bool)` · `cancel(taskId)` · `listCheckpoints` ·
+  `rollback(taskId, checkpointId)`. Client callbacks: `onEvent` (plan-created / step-started /
+  tool-called / tool-result / approval-decided / step-finished / error / budget / cancelled /
+  done), `onApprovalRequest` (round-trip), `onDone`, `onError`.
+
+### The REAL port implementations (all backend/node)
+- **`WorkspaceFileSystem`** (`src/node/workspace-fs.ts`) — node `fs/promises` **confined to the
+  workspace root**: every path is resolved against the root and rejected if it escapes
+  (`..`/absolute). Backs `read/write/delete/list/exists`; the engine wraps it in its
+  `RecordingFileSystem` so every mutation is captured for checkpoint/rollback.
+- **`NodeCommandRunner`** (`src/node/command-runner.ts`) — `child_process.spawn` (shell) rooted
+  at the workspace, with timeout + `AbortSignal` kill. Runs **only** after the Approver allows
+  `run_command` under the active policy.
+- **RPC-bridged `Approver`** (in `agent-mode-service.ts`) — when the engine asks to approve a
+  write/delete/command it pushes `onApprovalRequest(taskId, actionId, action)` to the frontend
+  and **blocks** on a Promise resolved by the UI's `approve()` RPC. Includes a 5-min timeout +
+  **default-deny**, and default-deny when no UI client is attached. Nothing side-effecting ever
+  runs without an explicit approval under the policy.
+- **`GatewayChatRunner`** (`src/node/gateway-chat-runner.ts`) — `ChatRunner` over the gateway,
+  reusing the exact provider wiring of `zeu-ai-service` (provider/model/baseUrl from prefs,
+  Ollama default, keys from backend env only). **Key finding:** the gateway's native Ollama
+  adapter streams only text and drops `message.tool_calls`; moreover qwen2.5:0.5b reliably emits
+  tool calls **non-streaming** but frequently omits them when `stream:true`. So for tool-enabled
+  steps against Ollama the adapter issues a single **non-streaming** `/api/chat` and assembles
+  the `tool_calls` into one `ChatChunk` the engine consumes identically; text-only calls
+  (planning / Ask mode) keep the streaming path (and still recover any `tool_calls` from
+  `chunk.raw`). Temperature defaults to 0 for deterministic tool-calling.
+- **`ContextRetriever`** — a no-op (returns `[]`) so `search_context` stays honest until an index
+  is built; wiring `@zeuide/indexer` is a documented TODO.
+
+### Frontend panel (`src/browser/agent-mode-widget.tsx`)
+ReactWidget in the left activity bar (`codicon-robot`, command `zeuide.agent.toggle`, keybinding
+**Ctrl/Cmd+Alt+A**). Agent picker (the 8 agents) + mode picker (Ask/Edit/Agent) + task prompt +
+Run/Stop. Live execution log (plan steps, tool calls with args, streamed assistant text, tool
+results). **Inline approval prompts**: file write shows a +/- diff, delete shows the path,
+command shows the command text — each with Approve / Reject; nothing executes until approved.
+Checkpoint list with **Rollback** (restores files via the backend). Token/step usage footer.
+Preferences: reuses `zeuide.ai.*` and adds `zeuide.agent.defaultMode` / `maxSteps` / `maxTokens`.
+
+### Safety (enforced by the engine's PermissionPolicy)
+Ask = no tools execute. Edit = writes/deletes require approval, commands denied. Agent =
+writes/deletes/commands require approval. File ops confined to the workspace root. No provider
+keys in the frontend bundle.
+
+### Build + serve proof
+- `yarn install` links the package; agent-mode `tsc -b` clean.
+- **Browser app**: esbuild `[build/browser] Finished with 0 errors`, `[build/node] Finished with
+  0 errors`. **Electron app**: browser + node + electron each `Finished with 0 errors`.
+- `src-gen` confirms both modules bundled: frontend `agent-mode-frontend-module`, backend
+  `agent-mode-backend-module`.
+- Served browser app → **HTTP 200**, `<title>ZeuIDE</title>`, backend `listening` with no errors.
+
+### Security-split proof (frontend `lib/frontend/bundle.js`)
+My node-layer effect symbols are **absent** from the frontend bundle:
+`NodeCommandRunner`=0, `WorkspaceFileSystem`=0, `GatewayChatRunner`=0, `ZeuAgentModeServiceImpl`=0,
+`runOllamaNonStreaming`=0, `createOllama`=0, `createBuiltinRegistry`=0, `RecordingFileSystem`=0,
+`Orchestrator`=0, `secretKeyProvider`/`EnvSecretStore`=0, `/api/chat`=0, `agents-core`=0. The
+frontend-only pieces **are** present (`zeuide-agent-mode`=18, `ZEU_AGENT_SERVICE_PATH`=3,
+`Agent Mode`=17). (`child_process` hits in the bundle are a Theia-core docs-URL string, not my
+code.) Engine + gateway + keys + fs + shell live exclusively in the backend.
+
+### REAL end-to-end agent run (the key proof)
+Script `scripts/agent-run-proof.mjs` builds the **same** Orchestrator wiring the service uses
+(real `WorkspaceFileSystem` rooted at a throwaway temp dir, `NodeCommandRunner`, the Ollama
+`GatewayChatRunner`, the **developer** agent in **Agent** mode) against local Ollama
+**`qwen2.5:0.5b`**. It uses an **AutoApprove** approver because it is headless — **the UI uses
+the interactive RPC-bridged approver (nothing executes until the user clicks Approve).** Task:
+`"Create a file named hello.txt with the exact content HELLO. You must call the write_file
+tool."` Result (reproduced **3/3**, then a full clean run):
+```
+[event] plan-created: 1 step(s)
+[event] step-started: [developer] Create a file named hello.txt ...
+[event] tool-called: write_file  args={"path":"hello.txt","content":"HELLO"}
+[event] approval-decided: write_file -> APPROVED
+[event] tool-result: write_file  ok=true  "Created hello.txt (5 bytes)"
+Token usage: {"promptTokens":1091,"completionTokens":47,"totalTokens":1138}
+[PROOF] hello.txt exists on disk: true   →  cat: HELLO
+[PROOF] model drove a tool call: true    change-log recorded 1 file op(s)
+--- rolling back to checkpoint "ckpt_0" ---
+[PROOF] rollback undid 1 op(s): write hello.txt
+[PROOF] hello.txt exists after rollback: false
+=== VERDICT: PASS — real model drove a real write_file -> real file on disk -> rollback removed it ===
+```
+So: a **REAL model** drove a **REAL `write_file`** tool call → a **REAL file on disk** (verified
+by `cat`) → the event log + token usage populated → a **checkpoint rollback** removed the file.
+Not a mock.
+
+### Small-model notes (what we used + why)
+- `qwen2.5:0.5b` advertises the `tools` capability and emits clean `write_file` calls at
+  **temperature 0, non-streaming**. Its streaming tool-calls are unreliable, hence the adapter's
+  non-streaming tool path.
+- The LLM **planner** rephrases the task into its own step titles, which drops imperative detail
+  and makes the 0.5b model answer in prose instead of tool-calling. So the service (and proof)
+  execute the **user's original prompt** as a single focused step, and only adopt the planner's
+  steps when it returns a genuine **multi-step** plan (capable models). Set `ZEU_PROOF_PLAN=1` to
+  exercise the raw planner path. Imperative phrasing ("You must call the write_file tool") makes
+  the 0.5b model near-deterministic.
+- **Electron GUI** is not verifiable headless (no display) — the electron bundle builds with 0
+  errors; the panel itself is validated in the browser target.
+
+### Honest TODO
+- **Parallel agents**: orchestrator runs steps sequentially (shared ContextBundle handoff); no
+  parallel fan-out/merge yet.
+- **Durable checkpoints**: change-log + checkpoints are in-memory per task session (kept alive for
+  rollback); no on-disk snapshots across IDE restarts.
+- **Richer diffs**: the write diff renders the full new content as added lines (the engine's
+  `PendingAction` doesn't carry prior content, and a UI diff should read the current file + use a
+  real line-diff / Monaco diff editor). Delete/command previews are text.
+- **Indexer context**: `search_context` is a no-op; wire `@zeuide/indexer`'s `Retriever`
+  (embeddings + vector store) and index the workspace for real retrieval quality.
+- **Larger model recommended**: for multi-step plans and complex tasks, pull e.g.
+  `qwen2.5-coder:1.5b`; the 0.5b is proven for single-tool tasks but thin for real planning.
+- **Streaming assistant text** during a tool step is captured, but a dedicated per-step transcript
+  and a persisted task history are not yet built.
