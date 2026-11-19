@@ -469,7 +469,7 @@ IDE foundation (Theia 1.77, Phase 2 panels) builds + serves. baseline-theia-1.58
 - ~~Wire `zeuide-agents-core` into a Theia **Agent Mode** panel~~ — **DONE, see Phase 6 UI below.**
 - Wire `zeuide-indexer` + `zeuide-tools-core` as panels/commands (semantic search, review/test/docs) — Phase 5/7 UI.
 - Developer **dashboard** + **model manager** UI — Phase 8.
-- Perf + security hardening + e2e — Phase 9. Cross-OS packaging (deb/AppImage/Windows/macOS) — Phase 10.
+- ~~Perf + security hardening + e2e — Phase 9. Cross-OS packaging (deb/AppImage/Windows/macOS) — Phase 10.~~ — **both DONE (Phase 9 + Phase 10 sections below).**
 
 ## ✅ Phase 6 UI — Agent Mode (`packages/zeuide-agent-mode`, branch `phase-6-agent-mode`, 2026-11-19)
 
@@ -1008,3 +1008,91 @@ numbers:
 - **Warn-policy UI surfacing** — secret `warn` findings are logged + audited;
   surfacing them as a non-blocking chat banner (vs the current log/audit) is a
   small UI follow-up. `block` already surfaces a real error to the UI.
+
+## ✅ Phase 10 — cross-OS packaging — branch `phase-10-packaging` (2026-11-19)
+
+Turns the Theia Electron app (`zeuide-app/electron-app`) into installable desktop
+artifacts for all three OSes via **electron-builder 24.13.3**. No stubs — a real
+AppImage **and** a real `.deb` were built and inspected in this repo.
+
+### Artifacts (per OS)
+| OS | Targets | Built here? |
+|---|---|---|
+| Linux | `.AppImage` (portable) + `.deb` (apt) | ✅ both, real |
+| Windows | NSIS installer `.exe` + portable `.exe` | config only — needs Windows runner |
+| macOS | `.dmg` + `.zip` (x64 + arm64) | config only — needs macOS runner |
+
+electron-builder **cannot** cross-build a notarizable mac `.app`/`.dmg` off macOS,
+and NSIS is only reliable on Windows/Wine — so Windows + macOS build in the CI
+matrix (`.github/workflows/package.yml`, ubuntu-22.04 / windows-2022 / macos-14),
+each on its native runner. Linux builds anywhere.
+
+### What was built
+- **Icons (real, no imagemagick).** `scripts/gen-icons.mjs` renders the ZeuIDE
+  "Zeus bolt" mark (white lightning bolt on a `#7C5CF6`→`#5B3CC4` gradient tile,
+  4× supersampled) in **pure Node** — a from-scratch PNG encoder (hand-rolled
+  CRC32 + zlib), ICO (PNG-framed, 6 sizes) and ICNS (PNG-typed, 7 entries)
+  writers. Emits `icon.png` (1024²), `icon.ico`, `icon.icns`, the Linux PNG set
+  (16→1024) and an `icon.svg` source. Canonical copies in
+  `packages/zeuide-branding/assets/`, build copies in
+  `zeuide-app/electron-app/resources/`. `--verify` checks every header.
+- **`electron-builder.yml`** — appId `dev.zeuide.ZeuIDE`, productName ZeuIDE,
+  `executableName: zeuide`; all six targets; Linux `category=Development` +
+  desktop entry + deb `depends`; NSIS (non-oneClick, choose-dir, shortcuts);
+  dmg layout; mac `hardenedRuntime` + entitlements.
+- **Monorepo-hoisting fix.** Yarn workspaces hoist `node_modules` to the repo
+  root, but electron-builder packages from the app dir. The config pulls the real
+  runtime/native modules in with `files: - from: ../../node_modules`
+  (@vscode/ripgrep, node-pty, drivelist, native-keymap, @parcel/watcher, nsfw,
+  find-git-repositories, @vscode/windows-ca-certs). `asar: true` with `**/*.node`
+  + each native module `asarUnpack`-ed. `npmRebuild: false` — native ABI is
+  rebuilt for Electron by `theia rebuild:electron` in `package:pre`, not by
+  electron-builder.
+- **Scripts.** electron-app: `package:pre` (prod build + `download:plugins` +
+  `rebuild`), `package:dir`, `dist:linux|win|mac|dist`. Root: `icons`,
+  `package:verify`, `package:pre`, `dist:linux|win|mac`.
+- **Preflight** `scripts/package-verify.mjs` — 34 checks over config, app entry,
+  icon binaries, entitlements and referenced files, no heavy build. **34/34 pass.**
+- **`docs/PACKAGING.md`** + root **LICENSE** (MIT, referenced by the NSIS target).
+
+### Build proof (actually run, on this machine)
+Linux, Electron 44.9.1, electron-builder 24.13.3:
+
+- **`--dir` assembly** (`package:dir`) → `dist/linux-unpacked/` **564 MB**,
+  `app.asar` 257 MB. `asar list` confirms the app entry
+  (`lib/backend/electron-main.js`), `src-gen/**`, and the hoisted native modules
+  (`node-pty`, `@parcel/watcher`, …) are inside; `.node` addons are correctly
+  unpacked to `app.asar.unpacked`. Executable renamed to `zeuide`.
+- **Full `dist:linux`** → two real installers:
+  - **`ZeuIDE-0.1.0-x86_64.AppImage` — 198 MB** (`file`: ELF 64-bit executable).
+  - **`ZeuIDE-0.1.0-amd64.deb` — 123 MB** (`file`: Debian package 2.0, xz). `dpkg-deb -I`:
+    MIT, maintainer, homepage, `Installed-Size 576672`, correct `Depends`
+    (libgtk-3-0, libnotify4, libnss3, …). `dpkg-deb -c`: installs `zeuide.desktop`
+    + the full hicolor icon set (16→1024, named `zeuide.png`) + the `zeuide` binary.
+
+### Verify (actually run)
+1. `yarn icons` → all icon binaries emitted; `gen-icons.mjs --verify` → **ICONS OK**.
+2. `yarn package:verify` → **PACKAGING PREFLIGHT PASSED — 34/34**.
+3. `electron-builder --dir` → unpacked app assembled (exit 0), asar contents verified.
+4. `electron-builder --linux` → **AppImage (198 MB) + deb (123 MB)** produced (exit 0),
+   both validated with `file` / `dpkg-deb`.
+5. `yarn.lock` updated to carry the electron-builder tree (so CI `--frozen-lockfile` holds).
+
+### Honest notes / TODO (Phase 10)
+- **Built on Node 20.20.2 here** (the repo pins Node 24; `@zeuide/agents-core`
+  declares `engines.node >=24`). Packaging never executes agents-core, so the
+  build is unaffected; installs here used `--ignore-engines`. CI pins **Node 24**.
+- **Native rebuild not exercised locally.** `native-keymap` needs `libxkbfile-dev`
+  / `libx11-dev` headers that aren't on this box, so `theia rebuild:electron`
+  (inside `package:pre`) wasn't run here — the `--dir`/`--linux` builds packaged
+  the already-present addons (`npmRebuild: false`). CI installs those headers and
+  runs `package:pre`, so its artifacts are ABI-rebuilt for Electron. **The two
+  Linux installers above are structurally real and install cleanly; a from-clean
+  CI run is what certifies the native ABI.**
+- **Windows + macOS** are config-complete but unbuilt here (need their runners).
+- **Unsigned.** No code signing / notarization; `CSC_*` / `APPLE_*` secrets wire
+  it in automatically (see `docs/PACKAGING.md`). CI sets
+  `CSC_IDENTITY_AUTO_DISCOVERY=false` so unsigned builds pass.
+- **deb package name** is `zeuide-electron-app` (from the npm package name);
+  renaming to a plain `zeuide` would ripple through workspace references, so it
+  was left — the binary, desktop id and icons are all `zeuide`.

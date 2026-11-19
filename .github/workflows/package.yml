@@ -1,0 +1,76 @@
+name: Package (cross-OS)
+
+# Phase 10 — builds ZeuIDE desktop installers on each OS's native runner.
+# Linux can be built locally too (`yarn dist:linux`); Windows (NSIS) and macOS
+# (dmg) must be built on their own runners — electron-builder cannot produce a
+# notarizable .app/.dmg off macOS, and NSIS is only reliable on Windows/Wine.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  package:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            script: dist:linux
+            artifacts: |
+              zeuide-app/electron-app/dist/*.AppImage
+              zeuide-app/electron-app/dist/*.deb
+          - os: windows-2022
+            script: dist:win
+            artifacts: |
+              zeuide-app/electron-app/dist/*.exe
+          - os: macos-14
+            script: dist:mac
+            artifacts: |
+              zeuide-app/electron-app/dist/*.dmg
+              zeuide-app/electron-app/dist/*.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+
+      # Native deps Theia needs to build on Linux runners.
+      - name: Install Linux build deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbfile-dev libsecret-1-dev rpm
+
+      - name: Install
+        run: yarn install --frozen-lockfile
+
+      - name: Regenerate icons
+        run: yarn icons
+
+      - name: Packaging preflight
+        run: yarn package:verify
+
+      # theia build (prod) + download built-in plugins + rebuild native for Electron.
+      - name: Prepare app
+        run: yarn package:pre
+        working-directory: zeuide-app/electron-app
+
+      - name: Build installers
+        run: yarn ${{ matrix.script }}
+        working-directory: zeuide-app/electron-app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Unsigned builds (no certs in CI). Set CSC_* / APPLE_* secrets to sign.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zeuide-${{ matrix.os }}
+          path: ${{ matrix.artifacts }}
+          if-no-files-found: error

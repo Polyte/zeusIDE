@@ -3,6 +3,10 @@
   "name": "zeuide-electron-app",
   "version": "0.1.0",
   "description": "ZeuIDE desktop application (Eclipse Theia, electron target)",
+  "main": "lib/backend/electron-main.js",
+  "author": "ZeuIDE",
+  "license": "MIT",
+  "homepage": "https://zeuide.dev",
   "dependencies": {
     "@theia/bulk-edit": "1.77.0",
     "@theia/console": "1.77.0",
@@ -43,7 +47,8 @@
     "@theia/cli": "1.77.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "electron": "44.9.1"
+    "electron": "44.9.1",
+    "electron-builder": "^24.13.3"
   },
   "theia": {
     "target": "electron",
@@ -91,9 +96,16 @@
   "scripts": {
     "clean": "theia clean",
     "build": "theia build --mode development",
+    "build:prod": "theia build --mode production",
     "rebuild": "theia rebuild:electron",
     "start": "VSX_REGISTRY_URL=https://open-vsx.org theia start --plugins=local-dir:plugins",
     "watch": "theia build --watch --mode development",
-    "download:plugins": "theia download:plugins"
+    "download:plugins": "theia download:plugins",
+    "package:pre": "yarn build:prod && yarn download:plugins && yarn rebuild",
+    "package:dir": "electron-builder --dir --config electron-builder.yml",
+    "dist:linux": "electron-builder --linux --config electron-builder.yml",
+    "dist:win": "electron-builder --win --config electron-builder.yml",
+    "dist:mac": "electron-builder --mac --config electron-builder.yml",
+    "dist": "electron-builder --linux --win --mac --config electron-builder.yml"
   }
 }

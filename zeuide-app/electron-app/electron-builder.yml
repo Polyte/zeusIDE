@@ -1,0 +1,146 @@
+# ZeuIDE — cross-OS packaging (Phase 10)
+# electron-builder config. Produces, per OS:
+#   Linux   -> AppImage (portable) + .deb (apt)
+#   Windows -> NSIS installer + portable .exe
+#   macOS   -> .dmg + .zip (x64 + arm64)
+#
+# Native modules are rebuilt for Electron by `theia rebuild:electron` in the
+# `package:pre` script BEFORE this runs, so electron-builder must NOT rebuild.
+appId: dev.zeuide.ZeuIDE
+productName: ZeuIDE
+executableName: zeuide
+copyright: Copyright © 2026 ZeuIDE
+# electron-builder resolves the Electron runtime from the devDependency.
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+directories:
+  buildResources: resources
+  output: dist
+
+# The esbuild output (lib/**, src-gen/**) is the whole app; node_modules is
+# hoisted to the monorepo root, so it is added explicitly from there below.
+files:
+  - lib/**/*
+  - src-gen/**/*
+  - package.json
+  - "!**/*.map"
+  - "!**/*.ts"
+  - "!**/tsconfig*.json"
+  # Hoisted production deps that ship real (often native) runtime code and
+  # cannot be bundled by esbuild. Pulled from the monorepo root node_modules.
+  - from: ../../node_modules
+    to: node_modules
+    filter:
+      - "@vscode/ripgrep/**"
+      - "node-pty/**"
+      - "drivelist/**"
+      - "native-keymap/**"
+      - "@parcel/watcher/**"
+      - "@vscode/windows-ca-certs/**"
+      - "find-git-repositories/**"
+      - "nsfw/**"
+
+# Built-in VS Code extensions (downloaded by `theia download:plugins` into
+# ./plugins) ship alongside the app and are loaded via local-dir at runtime.
+extraResources:
+  - from: plugins
+    to: app/plugins
+    filter:
+      - "**/*"
+
+# asar on, but keep native .node addons unpacked so dlopen can find them.
+asar: true
+asarUnpack:
+  - "**/*.node"
+  - "node_modules/@vscode/ripgrep/**"
+  - "node_modules/node-pty/**"
+  - "node_modules/drivelist/**"
+  - "node_modules/native-keymap/**"
+  - "node_modules/@parcel/watcher/**"
+  - "node_modules/nsfw/**"
+  - "node_modules/find-git-repositories/**"
+
+# ---------------------------------------------------------------- Linux ------
+linux:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  synopsis: AI-native IDE built on Eclipse Theia
+  description: >-
+    ZeuIDE is an AI-native IDE built on Eclipse Theia with local-first AI chat,
+    agent mode, semantic search, and a developer dashboard.
+  category: Development
+  maintainer: ZeuIDE <noreply@zeuide.dev>
+  vendor: ZeuIDE
+  icon: resources/icons
+  desktop:
+    entry:
+      Name: ZeuIDE
+      Comment: AI-native IDE
+      Categories: Development;IDE;TextEditor;
+      Keywords: ide;editor;ai;theia;zeuide;
+      StartupWMClass: ZeuIDE
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libsecret-1-0
+appImage:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+# ---------------------------------------------------------------- Windows ----
+win:
+  artifactName: ${productName}-Setup-${version}.${ext}
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: ZeuIDE
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  license: ../../LICENSE
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+# ---------------------------------------------------------------- macOS ------
+mac:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  category: public.app-category.developer-tools
+  icon: resources/icon.icns
+  darkModeSupport: true
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications

@@ -17,6 +17,13 @@
     "build:browser": "yarn --cwd zeuide-app/browser-app build",
     "build:electron": "yarn --cwd zeuide-app/electron-app build",
     "start:browser": "yarn --cwd zeuide-app/browser-app start",
-    "start:electron": "yarn --cwd zeuide-app/electron-app start"
+    "start:electron": "yarn --cwd zeuide-app/electron-app start",
+    "icons": "node scripts/gen-icons.mjs",
+    "package:verify": "node scripts/package-verify.mjs",
+    "package:pre": "yarn --cwd zeuide-app/electron-app package:pre",
+    "package:dir": "yarn --cwd zeuide-app/electron-app package:dir",
+    "dist:linux": "yarn --cwd zeuide-app/electron-app dist:linux",
+    "dist:win": "yarn --cwd zeuide-app/electron-app dist:win",
+    "dist:mac": "yarn --cwd zeuide-app/electron-app dist:mac"
   }
 }
