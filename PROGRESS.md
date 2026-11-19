@@ -1131,12 +1131,44 @@ agent-mode and ai-tools backends. Both compile clean; proven by a new script.
   (`egressGuard`/`enforceEgress` before `chatTask`/`embedTask`).
 
 ### Still open (unchanged from Phase 9)
-- **Single backend-wide `EgressPolicy`/`ConsentStore`.** Each of the three
-  services still holds its own in-memory instance, so a cloud consent granted in
-  ai-chat does not carry to agent-mode / ai-tools. A shared `zeuide-security`
-  backend DI binding is the clean end state.
 - **Disk/keychain persistence** of consent + trust + audit (adapters defined,
   Node bindings to `.zeuide/` still TODO).
 - **Config plumbing.** `localOnly`/`secretScanPolicy` are honoured by the
   backends; pushing them from the frontend preferences into the agent-mode /
-  ai-tools `configure()` RPC (as ai-chat already does) is a small follow-up.
+  ai-tools `configure()` RPC (as ai-chat already does) is a small follow-up —
+  though now mostly moot, since ai-chat sets the policy on the shared spine that
+  all three read.
+
+## ✅ Phase 9 follow-up #2 — single process-shared security spine (2026-11-19)
+
+Closes the "single backend-wide `EgressPolicy`/`ConsentStore`" TODO. All three
+backends (ai-chat, agent-mode, ai-tools) previously held their OWN egress gate +
+consent pool, so a cloud consent granted in ai-chat didn't carry to the others.
+They now delegate to ONE process-wide spine.
+
+- **`SharedSecurity` + `getSharedSecurity()`** (new, in `@zeuide/security`,
+  framework-agnostic — no `@theia`/`fs`). Composes one `EgressPolicy` +
+  `InMemoryConsentStore` + `AuditLog` + `SecretScanner` behind a single surface:
+  `enforceEgress(args)` (throws `EgressDeniedError`/`SecretExposureError`, returns
+  the outcome otherwise), `grantConsent`/`revokeConsent`, `setLocalOnly`,
+  `setSecretScanPolicy`, `scan`, `status`, `queryAudit`. A lazy module-level
+  singleton ⇒ one backend process = one spine (esbuild and compiled-`lib` both
+  dedupe the module), so no Theia DI / app-dep wiring was needed.
+- **All three services refactored** to `protected readonly security =
+  getSharedSecurity()` and delegate `enforceEgress` + consent/status/scan to it;
+  none constructs its own `EgressPolicy`/`ConsentStore` any more. ai-chat's
+  existing consent RPC + commands now grant/revoke on the shared pool, so one
+  grant covers chat, agent and tools; one local-only toggle governs all three.
+  agent-mode/ai-tools only override `localOnly`/`secretScanPolicy` when their
+  config explicitly carries them, so they never clobber what ai-chat set.
+
+### Verify (actually run)
+- `@zeuide/security` `npm test` → **52 passed** (+10 new `shared-security.test.ts`).
+- `zeuide-ai-chat`, `zeuide-agent-mode`, `zeuide-ai-tools` `tsc -b` → **0 errors**;
+  compiled `lib` confirmed to reference `getSharedSecurity` and to contain **no**
+  `new EgressPolicy`/`new InMemoryConsentStore`.
+- **`node scripts/egress-guard-proof.mjs`** → **SHARED EGRESS GUARD PROOF PASSED,
+  23/23**: same instance across the three services; one consent pool (grant via
+  agent-mode visible to ai-chat + ai-tools; revoke via ai-chat re-blocks both);
+  one local-only switch; one scan policy; one audit log — plus the compiled-path
+  grep (all three delegate; `requireEgressAllowed` now lives in the shared facade).

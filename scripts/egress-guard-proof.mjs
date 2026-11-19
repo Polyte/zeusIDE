@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 /**
- * Phase 9 follow-up proof — the fail-closed egress guard now wired into
- * `zeuide-agent-mode` and `zeuide-ai-tools` (previously ai-chat only).
+ * Fail-closed egress guard + SHARED security spine proof.
  *
- * This exercises the SAME `@zeuide/security` classes, constructed the SAME way
- * the two services construct them (`enforceEgress`), and asserts the guard
- * order: local passes, cloud is blocked without consent (fail-closed, before any
- * dispatch), consent then allows it, local-only overrides consent, and the
- * secret scanner fires. It also structurally greps the COMPILED backends to
- * prove the guard is actually on the real call path, not just in a test.
+ * Phase 9 follow-ups: (1) the egress gate + secret scan guard the agent-mode and
+ * ai-tools backends (not just ai-chat), and (2) all three now delegate to ONE
+ * process-wide `SharedSecurity` — a single consent pool / audit log / local-only
+ * switch / scan policy. This exercises the real shared facade from
+ * `@zeuide/security` and asserts the guard order AND the single-pool semantics,
+ * then greps the compiled backends to prove the delegation is on the real path.
  */
-import { EgressPolicy, InMemoryConsentStore, AuditLog, SecretScanner, isLocalProvider, EgressDeniedError, SecretExposureError } from '@zeuide/security';
+import { getSharedSecurity, __resetSharedSecurityForTests, EgressDeniedError, SecretExposureError } from '@zeuide/security';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -18,75 +17,69 @@ import { dirname, join } from 'node:path';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let pass = 0, fail = 0;
 const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}`); } };
-
-/** Reconstruct a service's enforceEgress exactly (agent-mode / ai-tools share it). */
-function makeService(actor) {
-    const audit = new AuditLog();
-    const consent = new InMemoryConsentStore();
-    const egress = new EgressPolicy({ consent, audit, actor });
-    const scanner = new SecretScanner();
-    let policy = 'warn';
-    const enforceEgress = (outbound, count, task, providerId, baseUrl) => {
-        const isLocal = isLocalProvider(providerId, baseUrl);
-        egress.requireEgressAllowed(providerId, isLocal, { task, messageCount: count, byteLength: Buffer.byteLength(outbound, 'utf8') });
-        if (policy === 'off') return;
-        const findings = scanner.scan(outbound);
-        if (findings.length && !isLocal && policy === 'block') throw new SecretExposureError(findings.length, [...new Set(findings.map(f => f.kind))]);
-        return findings;
-    };
-    return { audit, consent, egress, enforceEgress, setPolicy: p => (policy = p) };
-}
-
 const threw = (fn, Type) => { try { fn(); return false; } catch (e) { return e instanceof Type; } };
 
-for (const actor of ['agent-mode', 'ai-tools']) {
-    console.log(`\n== ${actor} enforceEgress ==`);
-    const s = makeService(actor);
+const GEMINI = { providerId: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com' };
+const OLLAMA = { providerId: 'ollama', baseUrl: 'http://localhost:11434' };
+const call = (o, outbound = 'hello') => ({ outbound, task: 'proof', messageCount: 1, ...o });
 
-    // 1. local Ollama passes with no consent.
-    ok('local ollama → allowed (no consent needed)',
-        !threw(() => s.enforceEgress('hello', 1, 'agent', 'ollama', 'http://localhost:11434'), Error));
+// Each service holds `getSharedSecurity()` — simulate the three with three refs.
+__resetSharedSecurityForTests();
+const aiChat = getSharedSecurity();
+const agentMode = getSharedSecurity();
+const aiTools = getSharedSecurity();
 
-    // 2. cloud gemini blocked fail-closed before any dispatch.
-    ok('cloud gemini (no consent) → EgressDeniedError',
-        threw(() => s.enforceEgress('hello', 1, 'agent', 'gemini', 'https://generativelanguage.googleapis.com'), EgressDeniedError));
+console.log('== shared spine identity ==');
+ok('ai-chat / agent-mode / ai-tools resolve the SAME instance', aiChat === agentMode && agentMode === aiTools);
 
-    // 3. consent then allows it.
-    s.consent.grant('gemini');
-    ok('cloud gemini (after consent) → allowed',
-        !threw(() => s.enforceEgress('hello', 1, 'agent', 'gemini', 'https://generativelanguage.googleapis.com'), Error));
+console.log('\n== guard order (via ai-chat ref) ==');
+ok('local ollama → allowed (no consent)', !threw(() => aiChat.enforceEgress(call(OLLAMA)), Error));
+ok('cloud gemini (no consent) → EgressDeniedError', threw(() => aiChat.enforceEgress(call(GEMINI)), EgressDeniedError));
 
-    // 4. local-only overrides consent.
-    s.egress.setLocalOnly(true);
-    ok('local-only ON → cloud blocked despite consent',
-        threw(() => s.enforceEgress('hello', 1, 'agent', 'gemini', 'https://x'), EgressDeniedError));
-    ok('local-only ON → local still allowed',
-        !threw(() => s.enforceEgress('hi', 1, 'agent', 'ollama', 'http://localhost:11434'), Error));
-    s.egress.setLocalOnly(false);
+console.log('\n== ONE consent pool covers all three ==');
+agentMode.grantConsent('gemini'); // granted through the agent-mode-held ref
+ok('consent granted via agent-mode …', agentMode.status().consents.some(c => c.providerId === 'gemini'));
+ok('… is visible to ai-chat', !threw(() => aiChat.enforceEgress(call(GEMINI)), Error));
+ok('… is visible to ai-tools', !threw(() => aiTools.enforceEgress(call(GEMINI)), Error));
+aiChat.revokeConsent('gemini'); // revoked through the ai-chat ref
+ok('revoke via ai-chat re-blocks agent-mode', threw(() => agentMode.enforceEgress(call(GEMINI)), EgressDeniedError));
+ok('revoke via ai-chat re-blocks ai-tools', threw(() => aiTools.enforceEgress(call(GEMINI)), EgressDeniedError));
 
-    // 5. secret scan: 'block' policy stops a cloud call carrying a key.
-    s.setPolicy('block');
-    const secret = 'const k = "AKIA' + 'IOSFODNN7EXAMPLE";'; // AWS-key-shaped
-    ok("secret + cloud + 'block' → SecretExposureError",
-        threw(() => s.enforceEgress(secret, 1, 'agent', 'gemini', 'https://x'), SecretExposureError));
-    ok('secret + LOCAL → never blocked (stays on machine)',
-        !threw(() => s.enforceEgress(secret, 1, 'agent', 'ollama', 'http://localhost:11434'), Error));
+console.log('\n== one local-only switch ==');
+aiTools.setLocalOnly(true);
+aiChat.grantConsent('gemini');
+ok('local-only set via ai-tools blocks cloud everywhere (despite consent)', threw(() => agentMode.enforceEgress(call(GEMINI)), EgressDeniedError));
+ok('local still allowed under local-only', !threw(() => aiChat.enforceEgress(call(OLLAMA)), Error));
+aiTools.setLocalOnly(false);
 
-    // 6. audit recorded the decisions.
-    const denies = s.audit.query ? s.audit.query({ decision: 'deny' }).length : -1;
-    ok('audit recorded deny decisions', denies !== 0);
-}
+console.log('\n== one scan policy ==');
+agentMode.setSecretScanPolicy('block');
+const secret = 'AKIA' + 'IOSFODNN7EXAMPLE';
+ok("policy 'block' (set via agent-mode) blocks a secret on ai-chat cloud call", threw(() => aiChat.enforceEgress(call(GEMINI, secret)), SecretExposureError));
+ok('secret bound for LOCAL is never blocked', !threw(() => aiTools.enforceEgress(call(OLLAMA, secret)), Error));
 
-// 7. Structural: the guard is on the REAL compiled call path.
+console.log('\n== one audit log ==');
+ok('shared audit recorded deny + allow decisions', aiChat.queryAudit({ decision: 'deny' }).length > 0 && aiChat.queryAudit({ decision: 'allow' }).length > 0);
+
+// Structural: the guard/delegation is on the REAL compiled call path.
 console.log('\n== compiled backend wiring ==');
-const agentRunner = readFileSync(join(ROOT, 'packages/zeuide-agent-mode/lib/node/gateway-chat-runner.js'), 'utf8');
+const read = p => readFileSync(join(ROOT, p), 'utf8');
+const agentRunner = read('packages/zeuide-agent-mode/lib/node/gateway-chat-runner.js');
 ok('agent-mode runner invokes egressGuard before dispatch', /egressGuard/.test(agentRunner));
-const agentSvc = readFileSync(join(ROOT, 'packages/zeuide-agent-mode/lib/node/agent-mode-service.js'), 'utf8');
-ok('agent-mode service has enforceEgress + requireEgressAllowed', /enforceEgress/.test(agentSvc) && /requireEgressAllowed/.test(agentSvc));
-const toolsGw = readFileSync(join(ROOT, 'packages/zeuide-ai-tools/lib/node/zeu-tools-gateway.js'), 'utf8');
-ok('ai-tools chatRunner guards before chatTask', /enforceEgress[\s\S]*chatTask/.test(toolsGw));
-ok('ai-tools embeddingProvider guards before embedTask', /enforceEgress[\s\S]*embedTask/.test(toolsGw));
-ok('ai-tools service has requireEgressAllowed', /requireEgressAllowed/.test(toolsGw));
+for (const [name, path] of [
+    ['ai-chat', 'packages/zeuide-ai-chat/lib/node/zeu-ai-service.js'],
+    ['agent-mode', 'packages/zeuide-agent-mode/lib/node/agent-mode-service.js'],
+    ['ai-tools', 'packages/zeuide-ai-tools/lib/node/zeu-tools-gateway.js'],
+]) {
+    const src = read(path);
+    ok(`${name} delegates to the shared spine (getSharedSecurity)`, /getSharedSecurity/.test(src));
+    ok(`${name} does NOT build its own EgressPolicy/ConsentStore`, !/new EgressPolicy|new InMemoryConsentStore/.test(src));
+}
+const tools = read('packages/zeuide-ai-tools/lib/node/zeu-tools-gateway.js');
+ok('ai-tools chatRunner guards before chatTask', /enforceEgress[\s\S]*chatTask/.test(tools));
+ok('ai-tools embeddingProvider guards before embedTask', /enforceEgress[\s\S]*embedTask/.test(tools));
+// The enforcement primitive lives in the shared facade's compiled output.
+ok('requireEgressAllowed lives in @zeuide/security shared facade', /requireEgressAllowed/.test(read('packages/zeuide-security/dist/shared-security.js')));
 
-console.log(`\n${fail === 0 ? 'EGRESS GUARD PROOF PASSED' : 'EGRESS GUARD PROOF FAILED'} — ${pass} passed, ${fail} failed`);
+console.log(`\n${fail === 0 ? 'SHARED EGRESS GUARD PROOF PASSED' : 'SHARED EGRESS GUARD PROOF FAILED'} — ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

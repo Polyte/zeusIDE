@@ -52,6 +52,17 @@ export {
   shannonEntropy,
 } from './secrets/secret-scanner.js';
 
+// Shared process-wide security spine (single consent pool / audit / policy)
+export {
+  SharedSecurity,
+  getSharedSecurity,
+  __resetSharedSecurityForTests,
+  type SecretScanPolicy,
+  type EnforceEgressArgs,
+  type EnforceEgressResult,
+  type SharedSecurityStatus,
+} from './shared-security.js';
+
 // Workspace trust
 export {
   WorkspaceTrust,

@@ -34,14 +34,7 @@ import {
 } from '@zeuide/ai-gateway';
 import type { EmbeddingProvider } from '@zeuide/indexer';
 import type { ChatRunner, ChatRequest as ToolsChatRequest, ChatChunk as ToolsChatChunk } from '@zeuide/tools-core';
-import {
-    EgressPolicy,
-    InMemoryConsentStore,
-    AuditLog,
-    SecretScanner,
-    isLocalProvider,
-    SecretExposureError,
-} from '@zeuide/security';
+import { getSharedSecurity } from '@zeuide/security';
 import { AIToolsConfig } from '../common/protocol';
 
 /** Chat/analysis model used when the provider lists nothing and the user has
@@ -71,22 +64,25 @@ export class ZeuToolsGateway {
 
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
 
-    // --- security: fail-closed egress gate + secret scan (mirrors ai-chat) ---
-    protected readonly audit = new AuditLog();
-    protected readonly consent = new InMemoryConsentStore();
-    protected readonly egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'ai-tools' });
-    protected readonly secretScanner = new SecretScanner();
-    protected secretScanPolicy: 'off' | 'warn' | 'block' = 'warn';
+    // --- security: the PROCESS-SHARED fail-closed spine (one consent pool /
+    //     audit / policy across ai-chat, agent-mode, ai-tools). ---
+    protected readonly security = getSharedSecurity();
 
     configure(config: AIToolsConfig): void {
         this.config = config;
-        this.egress.setLocalOnly(Boolean(config.localOnly));
-        this.secretScanPolicy = config.secretScanPolicy ?? 'warn';
+        // Only override the shared policy when explicitly provided, so a config
+        // push without security fields doesn't clobber what ai-chat set.
+        if (config.localOnly !== undefined) {
+            this.security.setLocalOnly(config.localOnly);
+        }
+        if (config.secretScanPolicy !== undefined) {
+            this.security.setSecretScanPolicy(config.secretScanPolicy);
+        }
         this.rebuild();
         this.logger.info(
             `[zeuide-tools] configured provider=${config.provider} model=${config.model || '(auto)'} ` +
             `embedModel=${this.embedModel()} baseUrl=${config.baseUrl || '(default)'} ` +
-            `localOnly=${this.egress.isLocalOnly()} secretScan=${this.secretScanPolicy}`
+            `localOnly=${this.security.isLocalOnly()} secretScan=${this.security.secretScanPolicy()}`
         );
     }
 
@@ -104,32 +100,22 @@ export class ZeuToolsGateway {
      */
     protected enforceEgress(outbound: string, messageCount: number, task: string): void {
         const providerId = this.activeProviderId();
-        const isLocal = isLocalProvider(providerId, this.baseUrl());
-
-        this.egress.requireEgressAllowed(providerId, isLocal, {
+        const res = this.security.enforceEgress({
+            providerId,
+            baseUrl: this.baseUrl(),
+            outbound,
             task,
             messageCount,
-            byteLength: Buffer.byteLength(outbound, 'utf8'),
+            actor: 'ai-tools',
         });
-
-        if (this.secretScanPolicy === 'off') {
-            return;
+        if (res.findings.length > 0) {
+            const kinds = [...new Set(res.findings.map(f => f.kind))].join(', ');
+            if (res.isLocal) {
+                this.logger.info(`[zeuide-tools] secret scan (local ${providerId}, ${task}): ${res.findings.length} finding(s) [${kinds}] — not blocked (local).`);
+            } else if (res.warned) {
+                this.logger.warn(`[zeuide-tools] secret scan (cloud ${providerId}, ${task}): ${res.findings.length} finding(s) [${kinds}] — sending per 'warn' policy.`);
+            }
         }
-        const findings = this.secretScanner.scan(outbound);
-        if (findings.length === 0) {
-            return;
-        }
-        const kinds = [...new Set(findings.map(f => f.kind))];
-        if (isLocal) {
-            this.logger.info(`[zeuide-tools] secret scan (local ${providerId}, ${task}): ${findings.length} finding(s) [${kinds.join(', ')}] — not blocked (local).`);
-            return;
-        }
-        if (this.secretScanPolicy === 'block') {
-            this.audit.record({ actor: 'ai-tools', action: 'secret.block', target: providerId, decision: 'block', detail: { count: findings.length, kinds, task } });
-            throw new SecretExposureError(findings.length, kinds);
-        }
-        this.audit.record({ actor: 'ai-tools', action: 'secret.warn', target: providerId, decision: 'info', detail: { count: findings.length, kinds, task } });
-        this.logger.warn(`[zeuide-tools] secret scan (cloud ${providerId}, ${task}): ${findings.length} finding(s) [${kinds.join(', ')}] — sending per 'warn' policy.`);
     }
 
     /** Chat/analysis model id (explicit > config > fallback). */

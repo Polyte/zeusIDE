@@ -50,17 +50,19 @@ invoked immediately before the gateway dispatch:
 - `zeu-tools-gateway.ts` calls `enforceEgress` inside both `chatRunner().run`
   (before `gw.chatTask`) and `embeddingProvider().embed` (before `gw.embedTask`).
 
-Still open (below): a **single** backend-wide `EgressPolicy`/`ConsentStore` shared
-across all three services, so one consent grant covers chat, agent and tools —
-today each service has its own in-memory instance, so cloud consent granted in
-ai-chat does not (yet) carry to agent-mode / ai-tools.
+**Shared spine (done).** All three services now delegate to ONE process-wide
+`SharedSecurity` (`getSharedSecurity()`): a single `EgressPolicy` / `ConsentStore`
+/ `AuditLog` / `SecretScanner` + local-only switch + scan policy. A cloud consent
+granted through ai-chat's command now covers agent-mode and ai-tools too; one
+local-only toggle governs all three. `SharedSecurity` stays framework-agnostic
+(no `@theia`/`fs`) — one backend process ⇒ one module instance ⇒ one spine. Proven
+by `scripts/egress-guard-proof.mjs` (23 checks) and `test/shared-security.test.ts`
+(10 tests).
 
 ## Honest TODO
 
-- **Single backend-wide EgressPolicy instance.** Today ai-chat constructs its own
-  policy + consent + audit. A shared `zeuide-security` backend module binding one
-  `EgressPolicy`/`ConsentStore`/`AuditLog` across chat, agent-mode and ai-tools is
-  the clean end state (mirrors the `SecurityService` RPC path in the blueprint).
+- ~~**Single backend-wide EgressPolicy instance.**~~ **DONE** — `SharedSecurity`
+  / `getSharedSecurity()`; all three services delegate to one spine.
 - **Keychain-backed consent/secret persistence.** Consent is in-memory per
   process; disk + OS-keychain persistence is the documented adapter above, not yet
   shipped.

@@ -66,14 +66,7 @@ import {
     ZeuCheckpoint,
     ZeuToolResult,
 } from '../common/agent-protocol';
-import {
-    EgressPolicy,
-    InMemoryConsentStore,
-    AuditLog,
-    SecretScanner,
-    isLocalProvider,
-    SecretExposureError,
-} from '@zeuide/security';
+import { getSharedSecurity } from '@zeuide/security';
 import { WorkspaceFileSystem } from './workspace-fs';
 import { NodeCommandRunner } from './command-runner';
 import { GatewayChatRunner } from './gateway-chat-runner';
@@ -126,12 +119,9 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
 
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
 
-    // --- security: fail-closed egress gate + secret scan (mirrors ai-chat) ---
-    protected readonly audit = new AuditLog();
-    protected readonly consent = new InMemoryConsentStore();
-    protected readonly egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'agent-mode' });
-    protected readonly secretScanner = new SecretScanner();
-    protected secretScanPolicy: 'off' | 'warn' | 'block' = 'warn';
+    // --- security: the PROCESS-SHARED fail-closed spine (one consent pool /
+    //     audit / policy across ai-chat, agent-mode, ai-tools). ---
+    protected readonly security = getSharedSecurity();
 
     /** Live + recently-finished task sessions (for rollback). */
     protected readonly sessions = new Map<string, TaskSession>();
@@ -163,14 +153,20 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
 
     async configure(config: ZeuAgentConfig): Promise<void> {
         this.config = config;
-        this.egress.setLocalOnly(Boolean(config.localOnly));
-        this.secretScanPolicy = config.secretScanPolicy ?? 'warn';
+        // Only override the shared policy when explicitly provided, so a config
+        // push without security fields doesn't clobber what ai-chat set.
+        if (config.localOnly !== undefined) {
+            this.security.setLocalOnly(config.localOnly);
+        }
+        if (config.secretScanPolicy !== undefined) {
+            this.security.setSecretScanPolicy(config.secretScanPolicy);
+        }
         this.rebuildGateway();
         this.logger.info(
             `[zeuide-agent] configured provider=${config.provider} model=${config.model || '(auto)'} ` +
             `baseUrl=${config.baseUrl || '(default)'} root=${config.workspaceRoot || '(none)'} ` +
             `defaultMode=${config.defaultMode} maxSteps=${config.maxSteps} maxTokens=${config.maxTokens} ` +
-            `localOnly=${this.egress.isLocalOnly()} secretScan=${this.secretScanPolicy}`,
+            `localOnly=${this.security.isLocalOnly()} secretScan=${this.security.secretScanPolicy()}`,
         );
     }
 
@@ -188,34 +184,22 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
      */
     protected enforceEgress(messages: ReadonlyArray<{ content: string }>, task: string): void {
         const providerId = this.activeProviderId();
-        const baseUrl = this.providerBaseUrl();
-        const isLocal = isLocalProvider(providerId, baseUrl);
-        const outbound = messages.map(m => m.content).join('\n');
-
-        this.egress.requireEgressAllowed(providerId, isLocal, {
+        const res = this.security.enforceEgress({
+            providerId,
+            baseUrl: this.providerBaseUrl(),
+            outbound: messages.map(m => m.content).join('\n'),
             task,
             messageCount: messages.length,
-            byteLength: Buffer.byteLength(outbound, 'utf8'),
+            actor: 'agent-mode',
         });
-
-        if (this.secretScanPolicy === 'off') {
-            return;
+        if (res.findings.length > 0) {
+            const kinds = [...new Set(res.findings.map(f => f.kind))].join(', ');
+            if (res.isLocal) {
+                this.logger.info(`[zeuide-agent] secret scan (local ${providerId}): ${res.findings.length} finding(s) [${kinds}] — not blocked (local).`);
+            } else if (res.warned) {
+                this.logger.warn(`[zeuide-agent] secret scan (cloud ${providerId}): ${res.findings.length} finding(s) [${kinds}] — sending per 'warn' policy.`);
+            }
         }
-        const findings = this.secretScanner.scan(outbound);
-        if (findings.length === 0) {
-            return;
-        }
-        const kinds = [...new Set(findings.map(f => f.kind))];
-        if (isLocal) {
-            this.logger.info(`[zeuide-agent] secret scan (local ${providerId}): ${findings.length} finding(s) [${kinds.join(', ')}] — not blocked (local).`);
-            return;
-        }
-        if (this.secretScanPolicy === 'block') {
-            this.audit.record({ actor: 'agent-mode', action: 'secret.block', target: providerId, decision: 'block', detail: { count: findings.length, kinds } });
-            throw new SecretExposureError(findings.length, kinds);
-        }
-        this.audit.record({ actor: 'agent-mode', action: 'secret.warn', target: providerId, decision: 'info', detail: { count: findings.length, kinds } });
-        this.logger.warn(`[zeuide-agent] secret scan (cloud ${providerId}): ${findings.length} finding(s) [${kinds.join(', ')}] — sending per 'warn' policy.`);
     }
 
     protected rebuildGateway(): void {
