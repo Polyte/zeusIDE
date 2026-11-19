@@ -1,0 +1,161 @@
+/* ZeuIDE Dashboard + Model Manager styles. Uses Theia CSS variables so the
+   views follow the active color theme. */
+
+/* ---------- shared ---------- */
+.zeuide-mm-dot,
+.zeuide-dash-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+}
+.zeuide-mm-dot.ok,
+.zeuide-dash-dot.ok { background: var(--theia-successBackground, #3fb950); }
+.zeuide-mm-dot.down,
+.zeuide-dash-dot.down { background: var(--theia-errorBackground, #f85149); }
+
+.zeuide-mm-muted,
+.zeuide-dash-muted {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0, 11px);
+}
+
+/* ---------- Model Manager ---------- */
+.zeuide-mm-widget { overflow: auto; }
+.zeuide-mm {
+    padding: 8px 10px 24px;
+    font-size: var(--theia-ui-font-size1);
+    color: var(--theia-foreground);
+}
+.zeuide-mm-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+.zeuide-mm-title { font-weight: 600; }
+.zeuide-mm-section { margin-top: 14px; }
+.zeuide-mm-section h3 {
+    margin: 0 0 6px;
+    font-size: var(--theia-ui-font-size1);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--theia-descriptionForeground);
+}
+.zeuide-mm-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+}
+.zeuide-mm-row .theia-input { flex: 1 1 140px; min-width: 120px; }
+
+.zeuide-mm-prov {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: "dot name actions" "dot meta actions";
+    column-gap: 8px;
+    align-items: center;
+    padding: 5px 6px;
+    border: 1px solid var(--theia-editorWidget-border, transparent);
+    border-radius: 4px;
+    margin-bottom: 5px;
+}
+.zeuide-mm-prov.active { border-color: var(--theia-focusBorder); }
+.zeuide-mm-dot { grid-area: dot; }
+.zeuide-mm-prov-name { grid-area: name; font-weight: 600; }
+.zeuide-mm-tier { font-weight: 400; color: var(--theia-descriptionForeground); font-size: 10px; }
+.zeuide-mm-prov-meta { grid-area: meta; color: var(--theia-descriptionForeground); font-size: 11px; }
+.zeuide-mm-prov-actions { grid-area: actions; display: flex; gap: 4px; }
+
+.zeuide-mm-progress {
+    height: 8px;
+    background: var(--theia-editorWidget-background, #0003);
+    border-radius: 4px;
+    overflow: hidden;
+    flex: 1 1 auto;
+}
+.zeuide-mm-progress-bar {
+    height: 100%;
+    background: var(--theia-progressBar-background, var(--theia-focusBorder));
+    transition: width .2s ease;
+}
+.zeuide-mm-pull { display: flex; align-items: center; gap: 8px; }
+.zeuide-mm-pull-status { font-size: 11px; color: var(--theia-descriptionForeground); white-space: nowrap; }
+
+.zeuide-mm-model {
+    padding: 6px;
+    border-bottom: 1px solid var(--theia-editorWidget-border, #8882);
+}
+.zeuide-mm-model-main { display: flex; flex-direction: column; }
+.zeuide-mm-model-id { font-weight: 600; }
+.zeuide-mm-model-meta { color: var(--theia-descriptionForeground); font-size: 11px; }
+.zeuide-mm-model-actions { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+.zeuide-mm-details {
+    margin: 6px 0 0;
+    padding: 6px;
+    background: var(--theia-editorWidget-background, #0002);
+    border-radius: 4px;
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow-x: auto;
+}
+.zeuide-mm-tasks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.zeuide-mm-task { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.zeuide-mm-task > span { font-size: 11px; }
+.zeuide-mm-task .theia-select { flex: 1 1 auto; max-width: 60%; }
+
+/* ---------- Dashboard ---------- */
+.zeuide-dash-widget { overflow: auto; }
+.zeuide-dash {
+    padding: 12px 16px 28px;
+    font-size: var(--theia-ui-font-size1);
+    color: var(--theia-foreground);
+}
+.zeuide-dash-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+.zeuide-dash-title { font-size: 1.2em; font-weight: 600; }
+.zeuide-dash-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.zeuide-dash-action { display: inline-flex; align-items: center; gap: 6px; }
+.zeuide-dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 12px;
+}
+.zeuide-dash-card {
+    border: 1px solid var(--theia-editorWidget-border, #8883);
+    border-radius: 6px;
+    padding: 10px 12px;
+    background: var(--theia-editorWidget-background, transparent);
+}
+.zeuide-dash-card h3 {
+    margin: 0 0 8px;
+    font-size: var(--theia-ui-font-size1);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--theia-descriptionForeground);
+}
+.zeuide-dash-sub {
+    margin: 8px 0 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--theia-descriptionForeground);
+}
+.zeuide-dash-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    font-size: 12px;
+}
+.zeuide-dash-k { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zeuide-dash-v { flex: 0 0 auto; color: var(--theia-descriptionForeground); }
+.zeuide-dash-clickable { cursor: pointer; }
+.zeuide-dash-clickable:hover { color: var(--theia-textLink-foreground); }
