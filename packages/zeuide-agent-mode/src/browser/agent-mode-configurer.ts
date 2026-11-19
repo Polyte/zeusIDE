@@ -30,7 +30,7 @@ export class ZeuAgentConfigurer implements FrontendApplicationContribution {
     async onStart(): Promise<void> {
         await this.push();
         this.preferences.onPreferenceChanged((e: PreferenceChange) => {
-            if (e.preferenceName.startsWith('zeuide.ai.') || e.preferenceName.startsWith('zeuide.agent.')) {
+            if (e.preferenceName.startsWith('zeuide.ai.') || e.preferenceName.startsWith('zeuide.agent.') || e.preferenceName.startsWith('zeuide.security.')) {
                 void this.push();
             }
         });

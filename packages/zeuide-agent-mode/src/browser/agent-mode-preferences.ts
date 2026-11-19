@@ -15,6 +15,12 @@ export const PREF_PROVIDER = 'zeuide.ai.provider';
 export const PREF_MODEL = 'zeuide.ai.model';
 export const PREF_BASE_URL = 'zeuide.ai.baseUrl';
 
+// Global security prefs — declared by zeuide-ai-chat's PreferenceContribution.
+// We only READ them here (do not re-declare, to avoid a duplicate schema) and
+// forward them so the shared security spine reflects them for agent tasks too.
+export const PREF_LOCAL_ONLY = 'zeuide.security.localOnly';
+export const PREF_SECRET_SCAN = 'zeuide.security.secretScanPolicy';
+
 export const PREF_DEFAULT_MODE = 'zeuide.agent.defaultMode';
 export const PREF_MAX_STEPS = 'zeuide.agent.maxSteps';
 export const PREF_MAX_TOKENS = 'zeuide.agent.maxTokens';
@@ -67,6 +73,11 @@ export class ZeuAgentConfigReader {
         const defaultMode = (this.preferences.get<string>(PREF_DEFAULT_MODE, 'agent') || 'agent') as ZeuAgentMode;
         const maxSteps = this.preferences.get<number>(PREF_MAX_STEPS, 8) ?? 8;
         const maxTokens = this.preferences.get<number>(PREF_MAX_TOKENS, 100000) ?? 100000;
+        // Pass through as-is (may be undefined if the global schema isn't loaded);
+        // the backend only overrides the shared spine when a value is provided,
+        // so it never clobbers what ai-chat set.
+        const localOnly = this.preferences.get<boolean>(PREF_LOCAL_ONLY);
+        const secretScanPolicy = this.preferences.get<'off' | 'warn' | 'block'>(PREF_SECRET_SCAN);
         return {
             provider,
             model,
@@ -75,6 +86,8 @@ export class ZeuAgentConfigReader {
             defaultMode,
             maxSteps,
             maxTokens,
+            localOnly,
+            secretScanPolicy,
         };
     }
 

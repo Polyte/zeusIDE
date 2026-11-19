@@ -63,11 +63,18 @@ by `scripts/egress-guard-proof.mjs` (23 checks) and `test/shared-security.test.t
 
 - ~~**Single backend-wide EgressPolicy instance.**~~ **DONE** — `SharedSecurity`
   / `getSharedSecurity()`; all three services delegate to one spine.
-- **Keychain-backed consent/secret persistence.** Consent is in-memory per
-  process; disk + OS-keychain persistence is the documented adapter above, not yet
-  shipped.
-- **Disk-backed trust/audit.** Same: adapters are defined; the Node bindings that
-  point them at `.zeuide/` are TODO.
+- ~~**Disk-backed consent/trust/audit persistence.**~~ **DONE** — the
+  `@zeuide/security/node` subpath ships `DiskConsentStore` / `DiskWorkspaceTrustStore`
+  / a `FileAuditSink` and `enableSharedSecurityPersistence(dir?)`.
+  `SharedSecurity.configurePersistence(...)` (idempotent) swaps the in-memory
+  stores for disk-backed ones under `~/.zeuide/` (`consent.json`, `trust.json`,
+  `audit.log`), migrating any existing grants and tee-ing audit to disk while
+  staying queryable. Wired once at backend startup from the ai-chat backend
+  module; consent + audit now survive restarts. All `fs`/`os` code lives only
+  under `src/node/` — the package root stays frontend-safe.
+- **OS-keychain (still open, optional).** Persistence is plaintext JSON under
+  `~/.zeuide/`; moving consent/secrets into the OS keychain (keytar/libsecret) is
+  a future hardening, not yet shipped.
 - **Entropy tuning.** The high-entropy heuristic is deliberately conservative
   (length ≥ 20, ≥ 2 char classes, entropy ≥ 4.0) to limit false positives; a
   per-language allow-list would reduce them further.

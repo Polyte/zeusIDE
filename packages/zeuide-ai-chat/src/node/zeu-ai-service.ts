@@ -147,11 +147,23 @@ export class ZeuAIServiceImpl implements ZeuAIService {
         });
 
         if (res.findings.length > 0) {
-            const kinds = [...new Set(res.findings.map(f => f.kind))].join(', ');
+            const kindList = [...new Set(res.findings.map(f => f.kind))];
+            const kinds = kindList.join(', ');
             if (res.isLocal) {
                 this.logger.info(`[zeuide-ai] secret scan (local ${providerId}): ${res.findings.length} finding(s) [${kinds}] — not blocked (local).`);
             } else if (res.warned) {
                 this.logger.warn(`[zeuide-ai] secret scan (cloud ${providerId}): ${res.findings.length} finding(s) [${kinds}] — sending per 'warn' policy.`);
+                // Surface a non-blocking banner to the panel (not for ghost-text
+                // completion, where a banner would be noise). Counts/kinds only —
+                // no raw secret value ever crosses RPC.
+                if (task !== 'completion') {
+                    this.client?.onSecretWarning({
+                        provider: providerId,
+                        count: res.findings.length,
+                        kinds: kindList,
+                        task: task as ZeuTaskKind
+                    });
+                }
             }
         }
     }

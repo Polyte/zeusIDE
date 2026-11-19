@@ -121,3 +121,41 @@
     justify-content: flex-end;
     gap: 6px;
 }
+
+/* Non-blocking secret-exposure warning banner (warn policy). Deliberately
+   styled as a warning (amber), NOT an error (red), and always dismissible. */
+.zeuide-ai-secret-warning {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    flex: 0 0 auto;
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-editorWarning-foreground, #b58900);
+    background: var(--theia-inputValidation-warningBackground, rgba(181, 137, 0, 0.12));
+    border-bottom: 1px solid var(--theia-editorWarning-foreground, #b58900);
+}
+
+.zeuide-ai-secret-warning-icon {
+    flex: 0 0 auto;
+}
+
+.zeuide-ai-secret-warning-text {
+    flex: 1 1 auto;
+    line-height: 1.3;
+}
+
+.zeuide-ai-secret-warning-dismiss {
+    flex: 0 0 auto;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: inherit;
+    opacity: 0.8;
+    padding: 0 2px;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.zeuide-ai-secret-warning-dismiss:hover {
+    opacity: 1;
+}

@@ -19,6 +19,12 @@ export const PREF_MODEL = 'zeuide.ai.model';
 export const PREF_BASE_URL = 'zeuide.ai.baseUrl';
 export const PREF_EMBED_MODEL = 'zeuide.ai.embedModel';
 
+// Global security prefs — declared by zeuide-ai-chat's PreferenceContribution.
+// Read-only here (not re-declared, to avoid a duplicate schema); forwarded so
+// the shared security spine reflects them for tools + embeddings too.
+export const PREF_LOCAL_ONLY = 'zeuide.security.localOnly';
+export const PREF_SECRET_SCAN = 'zeuide.security.secretScanPolicy';
+
 /** Only the embeddings-model key is declared here; the rest come from ai-chat. */
 export const zeuAiToolsPreferenceSchema: PreferenceSchema = {
     properties: {
@@ -47,7 +53,12 @@ export class ZeuAIToolsConfigReader {
             provider: this.preferences.get<string>(PREF_PROVIDER, 'ollama') || 'ollama',
             model: this.preferences.get<string>(PREF_MODEL, '') || '',
             baseUrl: this.preferences.get<string>(PREF_BASE_URL, '') || '',
-            embedModel: this.preferences.get<string>(PREF_EMBED_MODEL, 'nomic-embed-text') || 'nomic-embed-text'
+            embedModel: this.preferences.get<string>(PREF_EMBED_MODEL, 'nomic-embed-text') || 'nomic-embed-text',
+            // Pass through as-is (may be undefined if the global schema isn't
+            // loaded); the backend only overrides the shared spine when a value
+            // is provided, so it never clobbers what ai-chat set.
+            localOnly: this.preferences.get<boolean>(PREF_LOCAL_ONLY),
+            secretScanPolicy: this.preferences.get<'off' | 'warn' | 'block'>(PREF_SECRET_SCAN)
         };
     }
 }
@@ -70,7 +81,7 @@ export class ZeuAIToolsConfigurer implements FrontendApplicationContribution {
     async onStart(): Promise<void> {
         await this.push();
         this.preferences.onPreferenceChanged((e: PreferenceChange) => {
-            if (e.preferenceName.startsWith('zeuide.ai.')) {
+            if (e.preferenceName.startsWith('zeuide.ai.') || e.preferenceName.startsWith('zeuide.security.')) {
                 void this.push();
             }
         });

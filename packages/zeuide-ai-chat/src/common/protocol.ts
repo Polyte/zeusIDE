@@ -103,6 +103,22 @@ export interface ZeuSecretFinding {
     severity: string;
 }
 
+/**
+ * A non-blocking notice that a cloud-bound payload contained secret(s) and was
+ * sent anyway under the 'warn' policy. Surfaced as a dismissible banner — the
+ * raw secret values NEVER cross RPC (only counts/kinds).
+ */
+export interface ZeuSecretWarning {
+    /** Provider the payload was sent to (e.g. 'gemini'). */
+    provider: string;
+    /** Number of secret findings in the outbound payload. */
+    count: number;
+    /** Distinct finding kinds (e.g. 'aws-access-key', 'generic-api-key'). */
+    kinds: string[];
+    /** Task the request was routed to (chat, codegen, …). */
+    task: ZeuTaskKind;
+}
+
 /** Security posture surfaced in the chat header / commands. */
 export interface ZeuSecurityStatus {
     localOnly: boolean;
@@ -201,4 +217,10 @@ export interface ZeuAIClient {
     onDone(requestId: string, result: ZeuChatResult): void;
     /** The request failed. `message` is a real error (never a fake answer). */
     onError(requestId: string, message: string): void;
+    /**
+     * A cloud-bound payload contained secret(s) and was sent under the 'warn'
+     * policy (nothing was blocked). Panel-level, not keyed by requestId — the UI
+     * shows a dismissible banner. Fired in addition to the backend audit/log.
+     */
+    onSecretWarning(warning: ZeuSecretWarning): void;
 }

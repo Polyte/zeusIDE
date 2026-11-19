@@ -1172,3 +1172,57 @@ They now delegate to ONE process-wide spine.
   agent-mode visible to ai-chat + ai-tools; revoke via ai-chat re-blocks both);
   one local-only switch; one scan policy; one audit log — plus the compiled-path
   grep (all three delegate; `requireEgressAllowed` now lives in the shared facade).
+
+## ✅ Phase 9 follow-ups #3–5 — persistence + config plumbing + warn banner (2026-11-19)
+
+Three disjoint follow-ups built in PARALLEL (three background agents, one package
+set each — security / agent-mode+ai-tools / ai-chat — no file overlap), then
+integrated + verified together. This drains the remaining Phase 9 security TODO.
+
+### #3 — Disk-backed persistence (`@zeuide/security`)
+Consent + audit (+ workspace trust) now survive restarts under `~/.zeuide/`.
+- New **`@zeuide/security/node`** subpath (the ONLY place `node:fs`/`os` is
+  imported — the package root stays frontend-safe): `DiskConsentStore`,
+  `DiskWorkspaceTrustStore`, a JSONL `FileAuditSink`, `resolveZeuideDir`,
+  `createDiskPersistence(dir?)`, `enableSharedSecurityPersistence(dir?)`.
+- `SharedSecurity.configurePersistence({dir?, persistence?})` (idempotent) swaps
+  the in-memory stores for disk-backed ones, migrating existing grants and
+  tee-ing audit to disk while staying queryable; `isPersistent()`,
+  `persistenceDirectory()`, `workspaceTrust()` added.
+- **Wired once at backend startup** from `ai-chat-backend-module.ts`
+  (`enableSharedSecurityPersistence()`, wrapped so a read-only home can't crash
+  the backend). Because the spine is shared, that one call covers agent-mode and
+  ai-tools too.
+
+### #4 — Security config plumbing (agent-mode + ai-tools)
+Both frontends now read the global `zeuide.security.localOnly` /
+`zeuide.security.secretScanPolicy` prefs (registered by ai-chat; read-only, no
+duplicate contribution) and push them into their backend `configure()`, and
+re-push on `zeuide.security.*` change. Values pass through as `undefined` when
+unset, so the backend's "override-only-when-provided" guard never clobbers what
+ai-chat set on the shared spine.
+
+### #5 — Warn-policy banner (ai-chat)
+`secretScanPolicy: 'warn'` secret findings bound for cloud now surface as a
+**non-blocking, dismissible amber banner** above the chat transcript (not an
+error). New client callback `onSecretWarning(ZeuSecretWarning)` on `ZeuAIClient`
+(plain data; `protocol.ts` still imports no gateway/security code); the service
+fires it from `enforceEgress` when `res.warned`, alongside the existing log.
+Dismiss via ✕, on Clear, or at the next send. `block`/throw behaviour unchanged.
+
+### Verify (actually run, integrated)
+- `@zeuide/security` `npm test` → **63 passed** (+11 disk-persistence tests).
+- `tsc -b` clean for all four touched packages (security, agent-mode, ai-tools,
+  ai-chat — ai-chat compiles the new `@zeuide/security/node` subpath import).
+- **Persistence round-trip** (real `/node` entry, simulated restart): consent
+  granted → `~/.zeuide/consent.json` written → fresh spine + same dir → consent
+  **restored**, cloud allowed post-restart with no re-grant, `isPersistent()` true.
+- `scripts/egress-guard-proof.mjs` → **SHARED EGRESS GUARD PROOF PASSED 23/23**
+  still holds after integration.
+- Frontend-safety preserved: fs only under `security/src/node/`; ai-chat
+  `protocol.ts` imports no security/gateway code.
+
+### Still open (small / optional)
+- **OS keychain.** Persistence is plaintext JSON under `~/.zeuide/`; moving
+  consent/secrets into the OS keychain is future hardening.
+- **Win/macOS installers + code signing** — Phase 10 CI-runner / certs items.

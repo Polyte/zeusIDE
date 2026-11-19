@@ -10,12 +10,13 @@
 import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget, Message } from '@theia/core/lib/browser/widgets';
-import { MessageService } from '@theia/core/lib/common';
+import { MessageService, Disposable } from '@theia/core/lib/common';
 import {
     ZeuAIService,
     ZeuAIStatus,
     ZeuChatMessage,
-    ZeuChatResult
+    ZeuChatResult,
+    ZeuSecretWarning
 } from '../common/protocol';
 import { ZeuAIClientImpl } from './ai-chat-client';
 import { ZeuAIConfigReader } from './ai-chat-preferences';
@@ -52,6 +53,8 @@ export class AIChatWidget extends ReactWidget {
     protected status: ZeuAIStatus | undefined;
     protected activeRequestId: string | undefined;
     protected disposeStream: (() => void) | undefined;
+    /** Latest non-blocking secret-exposure warning (dismissible banner). */
+    protected secretWarning: ZeuSecretWarning | undefined;
 
     @postConstruct()
     protected init(): void {
@@ -62,8 +65,20 @@ export class AIChatWidget extends ReactWidget {
         this.title.closable = true;
         this.node.tabIndex = 0;
         this.addClass('zeuide-ai-chat-widget');
+        // Panel-level secret-warning banner (fired by the backend when a
+        // cloud-bound payload contained secrets and was sent under 'warn').
+        const disposeWarnings = this.client.onSecretWarningEvent(warning => {
+            this.secretWarning = warning;
+            this.update();
+        });
+        this.toDispose.push(Disposable.create(disposeWarnings));
         this.update();
         void this.refreshStatus();
+    }
+
+    protected dismissSecretWarning(): void {
+        this.secretWarning = undefined;
+        this.update();
     }
 
     protected onActivateRequest(msg: Message): void {
@@ -94,6 +109,8 @@ export class AIChatWidget extends ReactWidget {
         this.transcript.push(assistant);
         this.inputValue = '';
         this.busy = true;
+        // Clear any prior warning; a fresh one fires if this payload warrants it.
+        this.secretWarning = undefined;
         this.update();
 
         const requestId = this.newRequestId();
@@ -177,6 +194,7 @@ export class AIChatWidget extends ReactWidget {
             return;
         }
         this.transcript = [];
+        this.secretWarning = undefined;
         this.update();
     }
 
@@ -184,6 +202,7 @@ export class AIChatWidget extends ReactWidget {
         return (
             <div className='zeuide-ai-chat'>
                 {this.renderHeader()}
+                {this.renderSecretWarning()}
                 <div className='zeuide-ai-chat-messages'>
                     {this.transcript.length === 0 && (
                         <div className='zeuide-ai-chat-empty'>
@@ -204,6 +223,30 @@ export class AIChatWidget extends ReactWidget {
                     ))}
                 </div>
                 {this.renderInput()}
+            </div>
+        );
+    }
+
+    protected renderSecretWarning(): React.ReactNode {
+        const w = this.secretWarning;
+        if (!w) {
+            return undefined;
+        }
+        const plural = w.count === 1 ? 'secret' : 'secrets';
+        return (
+            <div className='zeuide-ai-secret-warning' role='alert'>
+                <span className='zeuide-ai-secret-warning-icon' aria-hidden='true'>⚠</span>
+                <span className='zeuide-ai-secret-warning-text'>
+                    {`${w.count} possible ${plural} [${w.kinds.join(', ')}] ${w.count === 1 ? 'was' : 'were'} sent to ${w.provider} (warn policy).`}
+                </span>
+                <button
+                    className='zeuide-ai-secret-warning-dismiss'
+                    title='Dismiss'
+                    aria-label='Dismiss secret warning'
+                    onClick={() => this.dismissSecretWarning()}
+                >
+                    ✕
+                </button>
             </div>
         );
     }

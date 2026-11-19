@@ -14,14 +14,59 @@
  * bundled by esbuild or loaded as compiled `lib`. It is NOT a replacement for the
  * fail-closed classes — it composes them behind one method surface.
  */
-import { AuditLog, type AuditQuery, type AuditEvent } from './audit/audit-log.js';
+import {
+  AuditLog,
+  InMemoryAuditSink,
+  type AuditQuery,
+  type AuditEvent,
+  type AuditSink,
+  type QueryableAuditSink,
+} from './audit/audit-log.js';
 import { EgressPolicy } from './egress/egress-policy.js';
-import { InMemoryConsentStore, type ConsentRecord } from './egress/consent-store.js';
+import { InMemoryConsentStore, type ConsentRecord, type ConsentStore } from './egress/consent-store.js';
 import { isLocalProvider } from './egress/provider-classification.js';
 import { SecretScanner, type SecretFinding } from './secrets/secret-scanner.js';
+import {
+  WorkspaceTrust,
+  InMemoryWorkspaceTrustStore,
+  type WorkspaceTrustStore,
+} from './trust/workspace-trust.js';
 import { SecretExposureError } from './errors.js';
 
 export type SecretScanPolicy = 'off' | 'warn' | 'block';
+
+/**
+ * Durable-storage bundle the Theia backend injects into
+ * {@link SharedSecurity.configurePersistence}. Built by the Node-only
+ * `@zeuide/security/node` subpath (`createDiskPersistence`) so this core stays
+ * free of any Node `fs` dependency.
+ */
+export interface SecurityPersistence {
+  /** The directory the stores persist under (informational; e.g. `~/.zeuide`). */
+  dir: string;
+  /** Disk-backed consent store (loaded on construction, persists on mutation). */
+  consent: ConsentStore;
+  /** Append-only audit sink (e.g. a JSONL file sink). */
+  auditSink: AuditSink;
+  /** Optional disk-backed workspace-trust store. */
+  trust?: WorkspaceTrustStore;
+}
+
+/**
+ * Audit sink that fans a record out to a queryable in-memory sink (so
+ * {@link SharedSecurity.queryAudit} keeps working) AND a durable sink (e.g. the
+ * JSONL file). Queries are served from memory.
+ */
+class TeeQueryableAuditSink implements QueryableAuditSink {
+  constructor(private readonly mem: QueryableAuditSink, private readonly durable: AuditSink) {}
+  append(event: AuditEvent): void {
+    this.mem.append(event);
+    this.durable.append(event);
+  }
+  query(filter?: AuditQuery): AuditEvent[] {
+    return this.mem.query(filter);
+  }
+}
 
 /** Everything a service needs to run one outbound-call pre-flight. */
 export interface EnforceEgressArgs {
@@ -57,11 +102,17 @@ export interface SharedSecurityStatus {
 }
 
 export class SharedSecurity {
-  readonly audit = new AuditLog();
-  readonly consent = new InMemoryConsentStore();
-  readonly egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'zeuide-security' });
+  // Mutable so persistence can swap the in-memory stores for disk-backed ones
+  // (and rebuild the egress policy over them) on `configurePersistence`.
+  audit = new AuditLog();
+  consent: ConsentStore = new InMemoryConsentStore();
+  egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'zeuide-security' });
   readonly secretScanner = new SecretScanner();
   private policy: SecretScanPolicy = 'warn';
+  private trustStore: WorkspaceTrustStore = new InMemoryWorkspaceTrustStore();
+  private _workspaceTrust = new WorkspaceTrust({ store: this.trustStore });
+  private persistent = false;
+  private persistenceDir: string | undefined;
 
   /** Enable/disable local-only mode (forces ALL cloud egress denied). */
   setLocalOnly(on: boolean): void {
@@ -153,6 +204,91 @@ export class SharedSecurity {
   /** Query the shared audit log. */
   queryAudit(query: AuditQuery = {}): AuditEvent[] {
     return this.audit.query(query);
+  }
+
+  /** The workspace-trust facade over the shared (possibly disk-backed) store. */
+  workspaceTrust(): WorkspaceTrust {
+    return this._workspaceTrust;
+  }
+
+  /** True once {@link configurePersistence} has attached disk persistence. */
+  isPersistent(): boolean {
+    return this.persistent;
+  }
+
+  /** The directory persistence writes to, or undefined when in-memory. */
+  persistenceDirectory(): string | undefined {
+    return this.persistenceDir;
+  }
+
+  /**
+   * Attach durable, disk-backed persistence to this spine. IDEMPOTENT: the first
+   * call swaps the in-memory consent/trust stores for the injected disk-backed
+   * ones (migrating any grants/decisions already made this process into them),
+   * tees the audit log to the durable sink (while staying queryable), and marks
+   * persistence active; later calls are no-ops and return the active directory.
+   *
+   * `persistence` is INJECTED (built by `@zeuide/security/node`) so this core
+   * never imports the Node `fs` module. Called without `persistence`, it is a no-op that
+   * returns the current directory (nothing to attach).
+   */
+  configurePersistence(opts: { dir?: string; persistence?: SecurityPersistence } = {}): string | undefined {
+    if (this.persistent) {
+      return this.persistenceDir;
+    }
+    const persistence = opts.persistence;
+    if (!persistence) {
+      return this.persistenceDir;
+    }
+
+    // Preserve the live local-only state across the egress rebuild.
+    const wasLocalOnly = this.egress.isLocalOnly();
+
+    // 1) Migrate existing in-memory consent grants into the disk store (union;
+    //    the disk store already loaded whatever was on disk).
+    for (const r of this.consent.list()) {
+      persistence.consent.grant(r.providerId, {
+        ...(r.workspace !== undefined ? { workspace: r.workspace } : {}),
+        ...(r.note !== undefined ? { note: r.note } : {}),
+      });
+    }
+    this.consent = persistence.consent;
+
+    // 2) Tee the audit log: replay this process's events into a fresh in-memory
+    //    sink (keeps queryAudit working) and fan every future event to disk too.
+    const mem = new InMemoryAuditSink();
+    for (const e of this.safeAuditHistory()) {
+      mem.append(e);
+    }
+    this.audit = new AuditLog(new TeeQueryableAuditSink(mem, persistence.auditSink));
+
+    // 3) Rebuild the egress policy over the disk consent + teed audit, keeping
+    //    the local-only state.
+    this.egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'zeuide-security' });
+    this.egress.setLocalOnly(wasLocalOnly);
+
+    // 4) Swap the workspace-trust store if a disk one was provided (migrate).
+    if (persistence.trust) {
+      for (const rec of this.trustStore.list()) {
+        persistence.trust.set(rec.root, rec.state);
+      }
+      this.trustStore = persistence.trust;
+      this._workspaceTrust = new WorkspaceTrust({ store: this.trustStore });
+    }
+
+    this.persistent = true;
+    this.persistenceDir = persistence.dir;
+    this.audit.record({ actor: 'system', action: 'persistence.enabled', target: persistence.dir, decision: 'info' });
+    return this.persistenceDir;
+  }
+
+  /** Audit events recorded so far, or [] when the current sink isn't queryable. */
+  private safeAuditHistory(): AuditEvent[] {
+    try {
+      return this.audit.query();
+    } catch {
+      return [];
+    }
   }
 }
 
