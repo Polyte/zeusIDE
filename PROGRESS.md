@@ -728,3 +728,108 @@ content quality is thin (expected); for sharper findings pull
 - **GUI not verifiable headless**: the electron bundle builds with 0 errors but
   the panels/commands are validated in the browser target + the REAL proof
   scripts; no headless display to click the UI.
+
+## ✅ Phase 8 — Developer Dashboard + AI Model Manager (`packages/zeuide-dashboard`, branch `phase-8-dashboard`, 2026-11-19)
+
+New Theia extension (frontend + node), depends on `@zeuide/ai-gateway`. Added to
+root `prepare` and both apps (browser + electron). Two backend services exposed
+over JSON-RPC, two frontend views, one shared usage singleton.
+
+### What was built
+**A) AI Model Manager** (`src/node/model-manager-service.ts`, view
+`src/browser/model-manager-widget.tsx`, left activity-bar, `Ctrl/Cmd+Alt+M`):
+- **List models** per provider — Ollama via `/api/tags` enriched with size,
+  context length, parameter size, quantization and capabilities; other providers
+  via the gateway `listModels()`.
+- **Model details** via Ollama `/api/show` (context length, embedding length,
+  architecture, params) — `src/node/ollama-admin.ts`.
+- **Download** a model via Ollama `/api/pull` with REAL streamed progress %
+  (NDJSON parsed with the gateway's `parseNDJSON`/`readableToBytes`, pushed to
+  the frontend via a client callback keyed by requestId — the Phase 4 streaming
+  pattern), plus **Remove** via `/api/delete`.
+- **Test provider connection** — gateway `health()` → ok + latency + model count;
+  **Provider status list** across ollama/lmstudio/llamacpp/vllm/openai-compatible/
+  gemini with status dots from real health probes.
+- **Select default model** + **per-task model overrides** — written to
+  `zeuide.ai.model` and a new `zeuide.ai.tasks` map preference (so the rest of
+  the IDE picks them up).
+- **Custom OpenAI-compatible base URL** + **API keys** — keys go to the backend
+  via `setApiKey` and are **never returned** to the browser (write-only field);
+  held in-process for the session (OS-keychain persistence is a documented TODO).
+
+**B) Developer Dashboard** (`src/node/dashboard-service.ts`, view
+`src/browser/dashboard-widget.tsx`, main area, `Ctrl/Cmd+Alt+D`): cards for AI
+providers + local models (live), AI tasks & tokens (UsageTracker), git status,
+workspace statistics, recent projects / open files, and a Quick-Actions row.
+
+### Backend-only design (same security model as Phases 4/6/5-7)
+All provider/network/key/fs/git work is in `src/node`. The two `common/*-protocol.ts`
+files are plain data only (no gateway import). The frontend talks RPC and holds a
+client callback for pull-progress streaming. API keys are backend-only and
+write-only from the UI.
+
+### Build + serve proof (actually run)
+- `yarn install` links `zeuide-dashboard`; **browser build** `Finished with 0 errors`
+  (browser + node); **electron build** `Finished with 0 errors` (browser + node +
+  electron).
+- Serve → `curl http://127.0.0.1:3000/` → **HTTP 200**, `<title>ZeuIDE</title>`;
+  backend log clean (`Theia app listening on http://127.0.0.1:3000`).
+- `src-gen` references `zeuide-dashboard/lib/browser/dashboard-frontend-module`
+  (frontend) and `.../lib/node/dashboard-backend-module` (backend).
+
+### Security-split proof (frontend `lib/frontend/*.js`, excluding `.map`)
+Grep count in the FRONTEND bundle = **0** for every one of:
+`createOllama`, `/api/pull`, `/api/tags`, `/api/delete`, `/api/show`,
+`EnvSecretStore`, `OllamaAdmin`, `usageTracker`. The same strings appear only in
+`packages/zeuide-dashboard/lib/node` (createOllama×3, /api/pull×6, /api/tags×11,
+/api/delete×6, /api/show×6, EnvSecretStore×4) — provider/key code never ships to
+the browser.
+
+### REAL model-manager proof (`scripts/model-manager-proof.mjs`, live Ollama)
+Instantiates the ACTUAL compiled `ModelManagerServiceImpl` and drives it against
+the running Ollama. Representative output:
+- **(a) listModels** — real `/api/tags`: `qwen2.5:0.5b` 379.4 MB ctx=32768
+  494.03M Q4_K_M caps=[completion,tools]; `nomic-embed-text:latest` 261.6 MB
+  ctx=2048 caps=[embedding]; plus `qwen2.5:latest` 4.4 GB and `qwen3.5:9b` 6.1 GB.
+- **(b) getProviders** — real probes: `ollama local reachable=true 10ms 4 models`;
+  llamacpp/vllm `reachable=false (fetch failed)`; gemini `cloud reachable=false`.
+- **(c) testProvider("ollama")** — `ok=true latency=5ms models=4`.
+- **(d) showModel("qwen2.5:0.5b")** — real `/api/show`: contextLen=32768,
+  embeddingLen=896, params=494.03M, quant=Q4_K_M, arch=qwen2, caps=completion,tools.
+- **(e) pullModel("qwen2.5:0.5b")** — real `/api/pull` streaming on an
+  already-present model: **10 progress lines**, final `success`; distinct status
+  lines include `pulling manifest`, per-layer `pulling <digest> 100%`,
+  `verifying sha256 digest`, `writing manifest`, `success`. Proves the
+  streaming-progress path returns real status without a heavy download.
+
+### Dashboard panels — real data vs TODO (honest)
+- **Providers + local models**: REAL (live health probes + `/api/tags`).
+- **Workspace statistics**: REAL (bounded backend file walk, language breakdown).
+- **Git status**: REAL (`git status --porcelain=v2 --branch` → branch, head,
+  ahead/behind, dirty count).
+- **Recent projects / open files**: REAL (`WorkspaceService.recentWorkspaces()` +
+  `EditorManager.all`). "Open files" are the currently-open editors; a dedicated
+  recent-files history is a possible enhancement.
+- **Active AI tasks + tokens**: PARTIAL by design. A shared backend `UsageTracker`
+  singleton is wired to the Model Manager (model pulls appear as real active/
+  completed tasks). Cross-package **token aggregation** from ai-chat / agent-mode /
+  ai-tools is **NOT yet wired** — those services would each need a one-line
+  `usageTracker.start/finish` call added (the struct already carries prompt/
+  completion/total tokens, so it is additive). Until then token totals read 0
+  unless a tracked op reports tokens.
+- **Quick actions**: REAL — each button runs the first existing command id
+  (AI Chat `zeuide.ai.chat.toggle`, Agent Mode `zeuide.agent.toggle`, Model
+  Manager `zeuide.modelManager.toggle`, Semantic Search `zeuide.search.toggle`,
+  New File / New Terminal via core command fallbacks).
+
+### Honest TODO
+- **Token aggregation** across ai-chat/agent-mode/ai-tools (see above).
+- **API-key persistence**: keys are backend-only but in-memory for the session;
+  OS-keychain storage (keytar / Theia CredentialsService) is the documented next
+  step (same TODO the gateway's secret-store notes).
+- **Pull/remove are Ollama-only**: `/api/pull` and `/api/delete` are Ollama
+  management endpoints; for other providers the Manager still lists/health-tests
+  but download/remove return a clear "Ollama only" error (honest, not a dead button).
+- **GUI not verifiable headless**: both bundles build 0 errors and the backend
+  serves 200; the widgets/commands are validated via the browser build + the REAL
+  proof script, but there is no headless display to click the UI.

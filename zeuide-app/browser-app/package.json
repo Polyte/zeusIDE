@@ -35,7 +35,8 @@
     "zeuide-agent-mode": "0.1.0",
     "zeuide-ai-chat": "0.1.0",
     "zeuide-ai-tools": "0.1.0",
-    "zeuide-branding": "0.1.0"
+    "zeuide-branding": "0.1.0",
+    "zeuide-dashboard": "0.1.0"
   },
   "devDependencies": {
     "@theia/cli": "1.77.0",
