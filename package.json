@@ -12,7 +12,7 @@
     "packages/*"
   ],
   "scripts": {
-    "prepare": "yarn --cwd packages/zeuide-branding build",
+    "prepare": "yarn --cwd packages/zeuide-branding build && yarn --cwd packages/zeuide-ai-chat build",
     "build:browser": "yarn --cwd zeuide-app/browser-app build",
     "build:electron": "yarn --cwd zeuide-app/electron-app build",
     "start:browser": "yarn --cwd zeuide-app/browser-app start",
