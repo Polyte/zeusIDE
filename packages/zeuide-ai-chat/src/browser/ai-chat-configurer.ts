@@ -26,7 +26,7 @@ export class ZeuAIConfigurer implements FrontendApplicationContribution {
     async onStart(): Promise<void> {
         await this.push();
         this.preferences.onPreferenceChanged((e: PreferenceChange) => {
-            if (e.preferenceName.startsWith('zeuide.ai.')) {
+            if (e.preferenceName.startsWith('zeuide.ai.') || e.preferenceName.startsWith('zeuide.security.')) {
                 void this.push();
             }
         });

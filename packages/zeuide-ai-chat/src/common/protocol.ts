@@ -69,6 +69,45 @@ export interface ZeuAIConfig {
     completionEnabled: boolean;
     /** Optional per-task model overrides (task kind -> model id). */
     taskModels?: Partial<Record<ZeuTaskKind, string>>;
+    /**
+     * Local-only mode: when true the backend's egress gate rejects ALL cloud
+     * providers unconditionally (consent is ignored). Local providers (ollama/
+     * lmstudio/llamacpp/vllm) are unaffected. Mirrors `zeuide.security.localOnly`.
+     */
+    localOnly?: boolean;
+    /**
+     * What to do when the secret scanner finds secrets in an OUTBOUND payload to
+     * a cloud provider: 'off' = don't scan, 'warn' = log + audit but send,
+     * 'block' = refuse the request. Default 'warn'. Local calls are scanned for
+     * audit but never blocked (data never leaves the machine).
+     */
+    secretScanPolicy?: 'off' | 'warn' | 'block';
+}
+
+/** A consent record surfaced to the frontend (no secrets). */
+export interface ZeuConsentInfo {
+    providerId: string;
+    /** undefined = global (all workspaces). */
+    workspace?: string;
+    grantedAt: number;
+}
+
+/** A single secret-scanner finding surfaced to the frontend (value redacted). */
+export interface ZeuSecretFinding {
+    kind: string;
+    description: string;
+    /** Masked value — the raw secret never crosses RPC. */
+    redacted: string;
+    line: number;
+    column: number;
+    severity: string;
+}
+
+/** Security posture surfaced in the chat header / commands. */
+export interface ZeuSecurityStatus {
+    localOnly: boolean;
+    secretScanPolicy: 'off' | 'warn' | 'block';
+    consents: ZeuConsentInfo[];
 }
 
 export interface ZeuUsage {
@@ -129,6 +168,21 @@ export interface ZeuAIService {
     chat(requestId: string, params: ZeuChatParams): Promise<ZeuChatResult>;
     /** Abort an in-flight {@link chat} request. No-op if unknown/finished. */
     cancel(requestId: string): Promise<void>;
+    /**
+     * Record the user's explicit consent to send data to a CLOUD provider. This
+     * is the ONLY sanctioned way to lift the fail-closed egress block; it cannot
+     * bypass the gate — it feeds it. Scope to a workspace to narrow the grant.
+     */
+    grantConsent(providerId: string, workspace?: string): Promise<void>;
+    /** Revoke a previously granted cloud consent. */
+    revokeConsent(providerId: string, workspace?: string): Promise<void>;
+    /** Current security posture (local-only, scan policy, recorded consents). */
+    getSecurityStatus(): Promise<ZeuSecurityStatus>;
+    /**
+     * Run the secret scanner over arbitrary text (powers "check exposed
+     * secrets"). Findings are returned with values redacted.
+     */
+    scanForSecrets(text: string): Promise<ZeuSecretFinding[]>;
     /**
      * One-shot inline completion (no streaming — collected on the backend).
      * Returns the suggested insert text, or an empty string if none.

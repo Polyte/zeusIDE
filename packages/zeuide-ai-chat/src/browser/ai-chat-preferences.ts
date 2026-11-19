@@ -15,6 +15,8 @@ export const PREF_BASE_URL = 'zeuide.ai.baseUrl';
 export const PREF_COMPLETION_ENABLED = 'zeuide.ai.completion.enabled';
 export const PREF_TEMPERATURE = 'zeuide.ai.temperature';
 export const PREF_CODE_MODEL = 'zeuide.ai.codeModel';
+export const PREF_LOCAL_ONLY = 'zeuide.security.localOnly';
+export const PREF_SECRET_SCAN = 'zeuide.security.secretScanPolicy';
 
 export const zeuAiPreferenceSchema: PreferenceSchema = {
     properties: {
@@ -52,6 +54,21 @@ export const zeuAiPreferenceSchema: PreferenceSchema = {
             minimum: 0,
             maximum: 2,
             description: 'Sampling temperature for chat/edit requests.'
+        },
+        [PREF_LOCAL_ONLY]: {
+            type: 'boolean',
+            default: false,
+            description: 'Local-only mode. When ON, the backend egress gate rejects ALL cloud providers '
+                + 'unconditionally (recorded consent is ignored); only local providers (ollama/lmstudio/'
+                + 'llamacpp/vllm) can be reached. The strongest privacy state.'
+        },
+        [PREF_SECRET_SCAN]: {
+            type: 'string',
+            enum: ['off', 'warn', 'block'],
+            default: 'warn',
+            description: 'What to do when the secret scanner finds secrets in an OUTBOUND payload to a cloud '
+                + 'provider: off = do not scan; warn = log/audit but send; block = refuse the request. '
+                + 'Local calls are scanned for audit but never blocked (nothing leaves the machine).'
         }
     }
 };
@@ -74,11 +91,15 @@ export class ZeuAIConfigReader {
         const baseUrl = this.preferences.get<string>(PREF_BASE_URL, '');
         const completionEnabled = this.preferences.get<boolean>(PREF_COMPLETION_ENABLED, false);
         const codeModel = this.preferences.get<string>(PREF_CODE_MODEL, '');
+        const localOnly = this.preferences.get<boolean>(PREF_LOCAL_ONLY, false);
+        const secretScanPolicy = this.preferences.get<'off' | 'warn' | 'block'>(PREF_SECRET_SCAN, 'warn');
         const config: ZeuAIConfig = {
             provider: provider || 'ollama',
             model: model || '',
             baseUrl: baseUrl || '',
-            completionEnabled: Boolean(completionEnabled)
+            completionEnabled: Boolean(completionEnabled),
+            localOnly: Boolean(localOnly),
+            secretScanPolicy: secretScanPolicy || 'warn'
         };
         if (codeModel) {
             config.taskModels = { completion: codeModel, codegen: codeModel };

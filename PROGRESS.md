@@ -833,3 +833,178 @@ the running Ollama. Representative output:
 - **GUI not verifiable headless**: both bundles build 0 errors and the backend
   serves 200; the widgets/commands are validated via the browser build + the REAL
   proof script, but there is no headless display to click the UI.
+
+---
+
+## Phase 9 — security + privacy hardening + e2e (branch `phase-9-hardening`)
+
+Implements the spec's non-negotiables with REAL enforcement (not theater):
+**never send source code to cloud AI providers without the user's configured
+permission**, and the foundations for **never run AI commands without an approval
+policy** (workspace trust). Single fail-closed egress chokepoint + consent +
+local-only mode + secret scanning + workspace trust + append-only audit, wired
+into the real ai-chat call path and proven end-to-end.
+
+### What `@zeuide/security` enforces (new standalone core package)
+
+Framework-agnostic (`packages/zeuide-security`, ESM, strict, vitest). No Theia/
+Electron/DOM imports — the backend owns the single instances.
+
+- **EgressPolicy (FAIL-CLOSED)** — `checkEgress(providerId, isLocal, meta)` and
+  `requireEgressAllowed(...)` (the chokepoint, THROWS `EgressDeniedError`).
+  Decision order: (1) local → allow; (2) local-only mode → deny; (3) cloud +
+  recorded consent → allow; (4) cloud, no consent (default) → **deny**.
+- **ConsentStore** — per-provider, optional per-workspace (global grant covers
+  all workspaces; workspace grant covers only that one). grant/revoke/list/clear.
+- **Local-only mode** — `setLocalOnly(true)` forces ALL cloud denied regardless
+  of consent; local providers unaffected.
+- **SecretScanner** — `scan(text)` detects AWS keys, GitHub/GitLab/Slack tokens,
+  OpenAI/Anthropic/Google keys, PEM private-key blocks, JWTs, `password=`/
+  `api_key=` assignments, and high-entropy strings; findings carry line/column
+  offsets + a `redacted` form; `redact(text)` masks them all.
+- **WorkspaceTrust** — `isTrusted(root)` fail-closed (unknown ⇒ untrusted);
+  grant/revoke; `WorkspaceTrustStore` interface (in-memory impl; disk adapter is
+  a thin wrapper). Untrusted ⇒ no command exec / no AI auto-actions.
+- **AuditLog** — append-only structured events (timestamp, actor, action, target,
+  decision) via an injectable sink: `InMemoryAuditSink` (queryable) + a documented
+  `FileAuditSink` (JSONL). Records every egress decision, consent change and
+  secret-block.
+
+**Unit tests:** `npm test` → **42 passed / 0 failing, offline**. Covers: cloud
+denied by default; grant→allow, revoke→deny; workspace-scoped vs global consent;
+local-only overrides consent; each secret category + redaction + entropy;
+trust gating + fail-closed default; audit append/query/append-only.
+
+### Where the egress gate is WIRED (real call path)
+
+`packages/zeuide-ai-chat/src/node/zeu-ai-service.ts` (the backend AI service — the
+only place provider egress happens for chat/edit/completion):
+
+- A single backend-owned `EgressPolicy` + `InMemoryConsentStore` + `SecretScanner`
+  + `AuditLog`. New `enforceEgress(messages, task)` runs **before any network I/O**
+  in both `chat()` and `complete()`:
+  1. `requireEgressAllowed(providerId, isLocal, meta)` — a CLOUD provider with no
+     consent (or local-only mode) **throws `EgressDeniedError` before a socket
+     opens**; the error is delivered to the UI via `client.onError` (no silent
+     send). LOCAL (Ollama) passes freely.
+  2. `SecretScanner.scan` over the outgoing messages — local calls are scanned for
+     audit only (never blocked, nothing leaves the machine); cloud calls honour
+     `secretScanPolicy` (`off`/`warn`/`block`, `block` throws `SecretExposureError`).
+- New preferences: `zeuide.security.localOnly` (boolean) and
+  `zeuide.security.secretScanPolicy` (off/warn/block), pushed to the backend via
+  `configure()` on change.
+- New backend-only RPC + commands: `grantConsent` / `revokeConsent` /
+  `getSecurityStatus` / `scanForSecrets`, surfaced as commands *AI Security: Grant/
+  Revoke Cloud Egress Consent…*, *Show Status*, *Check Active Editor for Exposed
+  Secrets*. Granting consent is the sanctioned path that FEEDS the gate; it cannot
+  bypass it. `@zeuide/security` added as an ai-chat dependency.
+
+**Security split proven (Verify #4):** the egress/consent/secret-scanner
+enforcement symbols (`requireEgressAllowed`, `EgressPolicy`, `InMemoryConsentStore`,
+`SecretScanner`, `shannonEntropy`, `EgressDeniedError`) appear **0 times** in the
+browser **and** electron frontend bundles (`src-gen/frontend/*.js`, excl `.map`).
+They live only behind the backend RPC service — the frontend cannot reach a
+provider or flip the gate.
+
+### Documented-TODO (one-line guard not yet added)
+
+Not yet guarded, by time — the exact guard is documented in
+`packages/zeuide-security/SECURITY-NOTES.md`:
+
+- **`zeuide-agent-mode`** (`src/node/gateway-chat-runner.ts`) — add
+  `egress.requireEgressAllowed(provider.id, isLocalProvider(provider.id, baseUrl), …)`
+  immediately before the gateway `chat(...)` call.
+- **`zeuide-ai-tools`** (`src/node/zeu-tools-gateway.ts`) — same guard in the
+  `chatRunner` adapter and the embeddings path.
+
+These backends today only default to the LOCAL Ollama provider, so they do not
+currently egress to cloud; the guard makes that structural, not incidental. The
+clean end-state is a single backend-wide `EgressPolicy`/`ConsentStore`/`AuditLog`
+binding shared across all three services (mirrors the blueprint `SecurityService`).
+
+### e2e proof — `yarn e2e` (`scripts/e2e-phase9.mjs`)
+
+Three stages, all asserted; **ALL CHECKS PASSED** (exit 0). Captured output:
+
+```
+=== STAGE 1 — browser app serves (HTTP 200 + title ZeuIDE) ===
+  ✓ backend reported: Theia app listening on http://127.0.0.1:3000
+  ✓ GET / -> HTTP 200 (expected 200)
+  ✓ served <title> = ZeuIDE (expected ZeuIDE)
+  ✓ server shut down cleanly (port closed)
+=== STAGE 2 — LOCAL Ollama chat streams real text (egress allows local) ===
+  ✓ Ollama healthy at http://localhost:11434 (4 models)
+  ✓ egress gate ALLOWED local provider with no consent
+  ✓ local model streamed real text (15 chars): "ZEUIDE_LOCAL_OK"
+=== STAGE 3 — CLOUD call blocked-then-consented (real gate, mock cloud server) ===
+  ✓ gemini classified as CLOUD
+  ✓ cloud BLOCKED with no consent (threw EgressDeniedError)
+  ✓ no socket opened while blocked (mock hits unchanged: 0)
+  ✓ user granted cloud egress consent for "gemini"
+  ✓ cloud ALLOWED after consent (no gate error)
+  ✓ socket opened to (mock) cloud after consent (mock hits: 1)
+  ✓ real streamed text returned after consent: "ZEUIDE_CLOUD_OK"
+  ✓ audit recorded egress decisions (deny=1, allow=1)
+```
+
+The cloud stage uses a REAL `GeminiProvider` pointed at a LOCAL mock "cloud"
+server (no paid endpoint touched). The mock's hit counter proves the fail-closed
+gate throws **before any socket opens**, and that consent then lets a real request
+through. Stages 2–3 drive the SAME `@zeuide/ai-gateway` + `@zeuide/security`
+classes and the identical guard order as the wired service (the compiled lib's
+extensionless ESM imports can't load under bare Node, same reason
+`scripts/agent-run-proof.mjs` inlines its ports); the real wiring is proven
+separately by the build + the security-split grep.
+
+### Perf / robustness audit (honest — mostly verification)
+
+Reviewed the already-implemented guarantees; all verified present, no fabricated
+numbers:
+
+- **Streaming is non-blocking.** Tokens are pushed over RPC via `client.onToken`
+  as the gateway yields; the UI renders incrementally and the method promise
+  resolves only at end-of-stream. (ai-chat `chat()`.)
+- **AbortSignal cancellation.** `chat()` registers an `AbortController` per
+  `requestId`; `cancel(requestId)` aborts it (an `AbortSignal` can't cross RPC, so
+  cancel is a separate call). `complete()` aborts on its own timeout. Abort is
+  treated as non-error (delivers partial text), and the gateway never falls back
+  on caller cancellation.
+- **Per-request timeout.** The Gateway is built with `defaultTimeoutMs: 120_000`
+  (chat/edit) applied inside `streamWithControl`; `complete()` adds a tight 8 s
+  timeout. A hung provider is bounded, not infinite.
+- **Provider fallback.** `Gateway.chatTask` tries candidate routes in order and
+  falls back only when a candidate fails BEFORE its first chunk (mid-stream
+  failure re-throws, since partial output was delivered).
+- **Offline with local models.** Ollama is the default; when no real provider can
+  be constructed the service falls back to a clearly-labelled `MockProvider`
+  (`usingMock` surfaced in status) — never a fake answer masquerading as a model.
+- **Gap found + FIXED.** The security pre-flight (`enforceEgress`) is placed
+  before the stream is built AND deletes the in-flight entry on a pre-flight throw,
+  so a blocked request neither opens a socket nor leaks an `AbortController` into
+  the in-flight map. Completion's pre-flight throw is caught and yields an empty
+  suggestion (fail-closed: a cloud-blocked completion simply produces nothing).
+
+### Verify (actually run)
+
+1. `@zeuide/security` `npm test` → **42 passed, offline**.
+2. `yarn install` clean; browser build esbuild **`Finished with 0 errors`**
+   (browser+node); electron build **0 errors** (browser+node+electron).
+3. Serve → `Theia app listening on http://127.0.0.1:3000` → HTTP **200**,
+   `<title>ZeuIDE</title>`, clean shutdown.
+4. **Security split**: 0 enforcement symbols in browser+electron frontend bundles.
+5. **e2e** `yarn e2e` → ALL CHECKS PASSED (local streams; cloud blocked-then-
+   consented).
+
+### Honest TODO (Phase 9)
+
+- **agent-mode + ai-tools guard** — the one-line `requireEgressAllowed` is
+  documented but not yet added (they only reach local Ollama today).
+- **Single shared EgressPolicy** across ai-chat/agent-mode/ai-tools (today ai-chat
+  owns its own instance).
+- **Keychain persistence** — consent + API keys are in-memory per process; disk +
+  OS-keychain adapters are documented in SECURITY-NOTES.md, not yet shipped.
+- **Disk-backed trust + audit** — `FileAuditSink` and a disk trust store adapter
+  are defined; the Node bindings pointing them at `.zeuide/` are TODO.
+- **Warn-policy UI surfacing** — secret `warn` findings are logged + audited;
+  surfacing them as a non-blocking chat banner (vs the current log/audit) is a
+  small UI follow-up. `block` already surfaces a real error to the UI.

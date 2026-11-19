@@ -35,6 +35,16 @@ import {
     type TaskConfig
 } from '@zeuide/ai-gateway';
 import {
+    EgressPolicy,
+    InMemoryConsentStore,
+    AuditLog,
+    SecretScanner,
+    isLocalProvider,
+    EgressDeniedError,
+    SecretExposureError,
+    type SecretFinding
+} from '@zeuide/security';
+import {
     ZeuAIService,
     ZeuAIClient,
     ZeuAIConfig,
@@ -42,7 +52,9 @@ import {
     ZeuChatParams,
     ZeuChatResult,
     ZeuCompletionParams,
-    ZeuTaskKind
+    ZeuTaskKind,
+    ZeuSecurityStatus,
+    ZeuSecretFinding
 } from '../common/protocol';
 
 /** Sensible default model string when the provider lists nothing and the user
@@ -77,6 +89,18 @@ export class ZeuAIServiceImpl implements ZeuAIService {
      * as e.g. ZEUIDE_GEMINI / ZEUIDE_OPENROUTER; local providers need none. */
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
 
+    // --- Security spine (backend-only). The single fail-closed egress gate. ---
+    /** Append-only audit log of egress decisions, consent changes, secret blocks. */
+    protected readonly audit = new AuditLog();
+    /** Per-provider (optional per-workspace) cloud-egress consent. */
+    protected readonly consent = new InMemoryConsentStore();
+    /** The choke point: cloud denied unless consented / local-only overrides. */
+    protected readonly egress = new EgressPolicy({ consent: this.consent, audit: this.audit, actor: 'ai-chat' });
+    /** Scans outbound payloads for secrets before they reach a cloud provider. */
+    protected readonly secretScanner = new SecretScanner();
+    /** What to do on a secret finding bound for the cloud. */
+    protected secretScanPolicy: 'off' | 'warn' | 'block' = 'warn';
+
     setClient(client: ZeuAIClient | undefined): void {
         this.client = client;
     }
@@ -91,11 +115,77 @@ export class ZeuAIServiceImpl implements ZeuAIService {
 
     async configure(config: ZeuAIConfig): Promise<void> {
         this.config = config;
+        this.egress.setLocalOnly(Boolean(config.localOnly));
+        this.secretScanPolicy = config.secretScanPolicy ?? 'warn';
         this.rebuildGateway();
         this.logger.info(
             `[zeuide-ai] configured provider=${config.provider} model=${config.model || '(auto)'} ` +
-            `baseUrl=${config.baseUrl || '(default)'} completion=${config.completionEnabled}`
+            `baseUrl=${config.baseUrl || '(default)'} completion=${config.completionEnabled} ` +
+            `localOnly=${this.egress.isLocalOnly()} secretScan=${this.secretScanPolicy}`
         );
+    }
+
+    /** Provider id actually targeted (honours the mock fallback). */
+    protected activeProviderId(): string {
+        return this.usingMock ? 'mock' : this.config.provider;
+    }
+
+    /**
+     * The single egress chokepoint applied before any provider dispatch. For a
+     * CLOUD provider with no consent (or in local-only mode) this THROWS before a
+     * socket is ever opened. For LOCAL providers it passes freely. It also scans
+     * the outbound text for secrets and, for cloud, blocks or warns per policy.
+     *
+     * Returns the scrubbed/original messages to send (identical here — redaction
+     * is reserved for a future opt-in; we block or warn instead of silently
+     * rewriting the user's prompt).
+     */
+    protected enforceEgress(messages: ChatMessage[], task: string): void {
+        const providerId = this.activeProviderId();
+        const baseUrl = this.providerBaseUrl();
+        const isLocal = isLocalProvider(providerId, baseUrl);
+        const outbound = messages.map(m => m.content).join('\n');
+
+        // 1) Fail-closed egress gate (throws EgressDeniedError for cloud+no-consent
+        //    or local-only mode). Local providers pass.
+        this.egress.requireEgressAllowed(providerId, isLocal, {
+            task,
+            messageCount: messages.length,
+            byteLength: Buffer.byteLength(outbound, 'utf8')
+        });
+
+        // 2) Secret scan. Local calls are scanned for audit but never blocked
+        //    (nothing leaves the machine). Cloud calls honour the policy.
+        if (this.secretScanPolicy === 'off') {
+            return;
+        }
+        const findings = this.secretScanner.scan(outbound);
+        if (findings.length === 0) {
+            return;
+        }
+        const kinds = [...new Set(findings.map(f => f.kind))];
+        if (isLocal) {
+            this.logger.info(`[zeuide-ai] secret scan (local ${providerId}): ${findings.length} finding(s) [${kinds.join(', ')}] — not blocked (local).`);
+            return;
+        }
+        if (this.secretScanPolicy === 'block') {
+            this.audit.record({ actor: 'ai-chat', action: 'secret.block', target: providerId, decision: 'block', detail: { count: findings.length, kinds } });
+            throw new SecretExposureError(findings.length, kinds);
+        }
+        // warn
+        this.audit.record({ actor: 'ai-chat', action: 'secret.warn', target: providerId, decision: 'info', detail: { count: findings.length, kinds } });
+        this.logger.warn(`[zeuide-ai] secret scan (cloud ${providerId}): ${findings.length} finding(s) [${kinds.join(', ')}] — sending per 'warn' policy.`);
+    }
+
+    protected toRpcFindings(findings: SecretFinding[]): ZeuSecretFinding[] {
+        return findings.map(f => ({
+            kind: f.kind,
+            description: f.description,
+            redacted: f.redacted,
+            line: f.line,
+            column: f.column,
+            severity: f.severity
+        }));
     }
 
     /** (Re)build the gateway + the active provider from the current config. */
@@ -259,6 +349,23 @@ export class ZeuAIServiceImpl implements ZeuAIService {
         const messages: ChatMessage[] = params.messages.map(m => ({ role: m.role, content: m.content }));
         const model = await this.resolveModel(params.model);
 
+        // SECURITY: fail-closed egress gate + secret scan BEFORE any network I/O.
+        // A cloud provider without consent (or local-only mode) throws here, so
+        // nothing is ever sent silently; the error is delivered to the UI.
+        try {
+            this.enforceEgress(messages, params.task);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (err instanceof EgressDeniedError || err instanceof SecretExposureError) {
+                this.logger.warn(`[zeuide-ai] chat ${requestId} blocked: ${message}`);
+            } else {
+                this.logger.error(`[zeuide-ai] chat ${requestId} pre-flight error: ${message}`);
+            }
+            this.inflight.delete(requestId);
+            this.client?.onError(requestId, message);
+            throw new Error(message);
+        }
+
         let text = '';
         let finishReason: string | null | undefined;
         let usage: ZeuChatResult['usage'];
@@ -317,6 +424,40 @@ export class ZeuAIServiceImpl implements ZeuAIService {
         }
     }
 
+    async grantConsent(providerId: string, workspace?: string): Promise<void> {
+        const record = this.consent.grant(providerId, workspace ? { workspace } : undefined);
+        this.audit.record({
+            actor: 'user', action: 'consent.grant', target: providerId, decision: 'grant',
+            detail: workspace ? { workspace } : {}
+        });
+        this.logger.info(`[zeuide-ai] consent GRANTED for cloud provider '${record.providerId}'${workspace ? ` (workspace ${workspace})` : ' (global)'}.`);
+    }
+
+    async revokeConsent(providerId: string, workspace?: string): Promise<void> {
+        const removed = this.consent.revoke(providerId, workspace ? { workspace } : undefined);
+        this.audit.record({
+            actor: 'user', action: 'consent.revoke', target: providerId, decision: 'revoke',
+            detail: { removed, ...(workspace ? { workspace } : {}) }
+        });
+        this.logger.info(`[zeuide-ai] consent REVOKED for cloud provider '${providerId}' (${removed} record(s)).`);
+    }
+
+    async getSecurityStatus(): Promise<ZeuSecurityStatus> {
+        return {
+            localOnly: this.egress.isLocalOnly(),
+            secretScanPolicy: this.secretScanPolicy,
+            consents: this.consent.list().map(c => ({
+                providerId: c.providerId,
+                ...(c.workspace !== undefined ? { workspace: c.workspace } : {}),
+                grantedAt: c.grantedAt
+            }))
+        };
+    }
+
+    async scanForSecrets(text: string): Promise<ZeuSecretFinding[]> {
+        return this.toRpcFindings(this.secretScanner.scan(text));
+    }
+
     async complete(params: ZeuCompletionParams): Promise<string> {
         const gateway = this.ensureGateway();
         const model = await this.resolveModel(params.model);
@@ -338,6 +479,9 @@ export class ZeuAIServiceImpl implements ZeuAIService {
                     `Complete the code at <CURSOR>.\n\n` +
                     `${params.prefix}<CURSOR>${params.suffix}`
             };
+            // SECURITY: same fail-closed gate on the completion path (code context
+            // is especially sensitive). Throws for cloud+no-consent before any I/O.
+            this.enforceEgress([system, user], 'completion');
             const stream = gateway.chatTask(
                 'completion',
                 { model, messages: [system, user], maxTokens: params.maxTokens ?? 96, temperature: 0.1 },
