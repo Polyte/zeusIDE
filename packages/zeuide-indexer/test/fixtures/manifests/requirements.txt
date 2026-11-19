@@ -1,0 +1,8 @@
+# Core deps
+requests==2.31.0
+flask>=2.0,<3.0
+numpy~=1.26.0
+PyYAML  # unpinned
+black[d]==24.3.0
+-e ./local-pkg
+--hash=sha256:abc

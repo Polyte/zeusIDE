@@ -1,0 +1,40 @@
+{
+  "name": "@zeuide/indexer",
+  "version": "0.1.0",
+  "description": "ZeuIDE project-intelligence engine: workspace indexing + semantic retrieval (framework-agnostic, no Theia/Electron).",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "src",
+    "README.md",
+    "INDEXER-NOTES.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf lib",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run clean && npm run build"
+  },
+  "dependencies": {
+    "ignore": "7.0.14"
+  },
+  "devDependencies": {
+    "@types/node": "20.14.9",
+    "typescript": "~5.4.5",
+    "vitest": "1.6.0"
+  }
+}
