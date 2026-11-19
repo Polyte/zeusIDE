@@ -1,0 +1,115 @@
+/* ZeuIDE Agent Mode panel styles. Uses Theia CSS variables for theme-awareness. */
+
+.zeuide-agent-widget {
+    height: 100%;
+    overflow: hidden;
+}
+
+.zeuide-agent {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    font-size: var(--theia-ui-font-size1);
+    color: var(--theia-foreground);
+}
+
+.zeuide-agent-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    flex: 0 0 auto;
+}
+.zeuide-agent-status { white-space: nowrap; }
+.zeuide-agent-root {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.8;
+}
+
+.zeuide-agent-controls {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    flex: 0 0 auto;
+}
+.zeuide-agent-row { display: flex; gap: 12px; margin-bottom: 6px; }
+.zeuide-agent-row label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; opacity: 0.85; flex: 1 1 0; }
+.zeuide-agent-prompt { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--theia-code-font-family); }
+.zeuide-agent-buttons { margin-top: 6px; display: flex; justify-content: flex-end; }
+
+.zeuide-agent-approvals {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    background: var(--theia-editorWidget-background);
+    flex: 0 0 auto;
+    max-height: 40%;
+    overflow: auto;
+}
+.zeuide-agent-approval {
+    border: 1px solid var(--theia-focusBorder);
+    border-radius: 4px;
+    padding: 8px;
+    margin-bottom: 8px;
+}
+.zeuide-agent-approval-title { font-weight: bold; margin-bottom: 6px; }
+.zeuide-agent-approval-buttons { display: flex; gap: 8px; margin-top: 6px; }
+.zeuide-agent-cmd {
+    font-family: var(--theia-code-font-family);
+    background: var(--theia-editor-background);
+    padding: 6px; border-radius: 3px; white-space: pre-wrap; margin: 0;
+}
+.zeuide-agent-diff-path { font-family: var(--theia-code-font-family); opacity: 0.8; margin-bottom: 4px; }
+.zeuide-agent-diff pre { margin: 0; font-family: var(--theia-code-font-family); background: var(--theia-editor-background); padding: 6px; border-radius: 3px; overflow: auto; }
+.zeuide-diff-add { color: var(--theia-gitDecoration-addedResourceForeground, #4caf50); }
+.zeuide-diff-del { color: var(--theia-gitDecoration-deletedResourceForeground, #e05252); }
+
+.zeuide-agent-log {
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 8px 10px;
+}
+.zeuide-agent-empty { opacity: 0.6; padding: 12px 4px; }
+.zeuide-agent-logentry { margin-bottom: 6px; }
+.zeuide-agent-logtext { white-space: pre-wrap; }
+.zeuide-agent-logdetail {
+    margin: 2px 0 0 0;
+    padding: 6px 8px;
+    background: var(--theia-editorWidget-background);
+    border-left: 2px solid var(--theia-panel-border);
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow: auto;
+    max-height: 200px;
+}
+.zeuide-agent-plan .zeuide-agent-logtext { font-weight: bold; }
+.zeuide-agent-step .zeuide-agent-logtext { font-weight: bold; color: var(--theia-textLink-foreground); }
+.zeuide-agent-tool-call .zeuide-agent-logtext { color: var(--theia-terminal-ansiCyan, #3b8eea); }
+.zeuide-agent-error .zeuide-agent-logtext { color: var(--theia-errorForeground); }
+.zeuide-agent-logentry.denied .zeuide-agent-logtext { color: var(--theia-editorWarning-foreground, #cca700); }
+.zeuide-agent-logentry.failed .zeuide-agent-logtext { color: var(--theia-errorForeground); }
+.zeuide-agent-assistant .zeuide-agent-logtext { opacity: 0.95; }
+
+.zeuide-agent-checkpoints {
+    padding: 8px 10px;
+    border-top: 1px solid var(--theia-panel-border);
+    flex: 0 0 auto;
+    max-height: 25%;
+    overflow: auto;
+}
+.zeuide-agent-section-title { font-weight: bold; margin-bottom: 4px; }
+.zeuide-agent-checkpoint { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.zeuide-agent-hint { opacity: 0.6; font-size: 11px; }
+
+.zeuide-agent-footer {
+    display: flex;
+    gap: 16px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--theia-panel-border);
+    font-size: 11px;
+    opacity: 0.85;
+    flex: 0 0 auto;
+}
