@@ -344,10 +344,106 @@ all offline. Root `yarn install` links all 4 workspaces cleanly.
 ### What's deliberately NOT done yet (honest)
 These phases are the Theia-coupled UI integration — they wire the standalone packages into the
 IDE and must be built sequentially on this foundation (they edit the shared app shell):
-- **Phase 4** — AI chat panel, inline Ctrl+K, completion provider (wire the gateway into Theia).
+- **Phase 4** — ✅ DONE on branch `phase-4-ai-chat` (see the dedicated section below).
 - **Phase 6** — Agent mode (Ask/Edit/Agent), multi-file edits, diffs, checkpoints, approval gates.
 - **Phase 7 UI** — surface tools-core as commands/panels; **Phase 5 UI** — wire indexer + semantic search; live-model validation.
 - **Phase 8** — specialized agents, dashboard, model manager UI.
 - **Phase 9** — perf + security hardening + e2e tests. **Phase 10** — cross-OS packaging.
 Cloud provider adapters and all AI tool prompts are unit-tested but **not yet validated against
 a live model** (no local Ollama/LM Studio running in this environment).
+
+---
+
+## ✅ Phase 4 — AI chat, inline edit (Ctrl+K), code completion — branch `phase-4-ai-chat` (2026-11-19)
+
+Wires the standalone `@zeuide/ai-gateway` into the Theia IDE through a **backend-only**
+RPC service. New package: **`packages/zeuide-ai-chat`** (a real Theia extension with both
+`frontend` and `backend` contribution entry points), added to `browser-app` and
+`electron-app` deps with a workspace dependency on `@zeuide/ai-gateway`.
+
+### What was built
+- **AI Chat panel** — a Theia `ReactWidget` in the right side panel (activity-bar icon
+  `codicon-hubot`, command `zeuide.ai.chat.toggle`, keybinding `Ctrl/Cmd+Alt+I`, View-menu
+  entry). Message list (user/assistant), prompt box, **live token streaming** (tokens
+  appended as they arrive over RPC), a **Stop** button that aborts the in-flight request
+  (AbortSignal driven through the gateway), a **Clear** button, and a provider/model/health
+  indicator that reads live status from the backend. Errors surface as real errors — no
+  fabricated answers.
+- **Inline edit (Ctrl+K)** — command `zeuide.ai.inlineEdit`, bound to `Ctrl/Cmd+K` with
+  `when: editorTextFocus`. Takes the selection (or current line), asks for an instruction via
+  quick input, streams a rewrite from the gateway (task `codegen`), shows an **Apply/Discard**
+  confirmation (no silent change), and applies it with `editor.executeEdits` (normal undo
+  reverts). Progress is cancelable.
+- **AI code completion** — a Monaco `InlineCompletionsProvider` registered for all languages,
+  rendering ghost text from the gateway (task `completion`). Gated behind preference
+  `zeuide.ai.completion.enabled` (**default false**, toggles independently of chat),
+  debounced (350 ms), and cancelled via the Monaco `CancellationToken` when superseded.
+- **Preferences** (`PreferenceContribution`): `zeuide.ai.provider`
+  (ollama/lmstudio/llamacpp/vllm/openai-compatible/gemini), `zeuide.ai.model`,
+  `zeuide.ai.codeModel` (per-task override for completion/codegen), `zeuide.ai.baseUrl`,
+  `zeuide.ai.completion.enabled`, `zeuide.ai.temperature`.
+
+### Backend-only RPC design (follows docs/ARCHITECTURE.md invariant #1)
+- All gateway construction, provider adapters, egress and secret handling live in
+  `src/node/zeu-ai-service.ts` — the **only** file that imports `@zeuide/ai-gateway`. It runs
+  in the Theia backend (Node) process.
+- Exposed over Theia JSON-RPC (`RpcConnectionHandler`) at path `/services/zeuide-ai`. The
+  connection handler hands the service the frontend's **client proxy**; streaming is delivered
+  via a client callback (`onToken`/`onDone`/`onError`) keyed by `requestId`, and the awaited
+  RPC method also resolves with the assembled result. Cancellation (which can't cross RPC as an
+  `AbortSignal`) is a separate `cancel(requestId)` call that aborts the matching
+  `AbortController` on the backend.
+- The frontend derives a **non-secret** config (provider/model/baseUrl/completionEnabled) from
+  preferences and pushes it to the backend via `configure(...)` on startup and on every
+  `zeuide.ai.*` change. **API keys are never sent from the frontend** — cloud keys are resolved
+  on the backend from `EnvSecretStore` (`ZEUIDE_*` env vars); local providers need none. OS
+  keychain remains a documented TODO (per GATEWAY-NOTES.md).
+- `src/common/protocol.ts` (shared by both layers) deliberately imports **no** gateway code —
+  only plain interfaces — so the frontend bundle never pulls provider/egress code.
+
+### Build + serve proof (actually run)
+- `yarn install` — clean; links `zeuide-ai-chat` as a workspace, `prepare` builds it.
+- `browser-app` build → esbuild **`[build/browser] Finished with 0 errors`** and
+  **`[build/node] Finished with 0 errors`**.
+- `electron-app` build → **0 errors** for browser, node and electron targets.
+- Serve → `Theia app listening on http://127.0.0.1:3000`; `curl` returns **HTTP 200** and
+  `<title>ZeuIDE</title>`. src-gen loads both modules:
+  `zeuide-ai-chat/lib/browser/ai-chat-frontend-module` (frontend) and
+  `zeuide-ai-chat/lib/node/ai-chat-backend-module` (backend).
+
+### Security-split proof (the whole point of the architecture)
+Grep of the compiled bundles for gateway/provider markers
+(`ollamaEventsToChunks`, `createLMStudio`, `NoProviderError`, `EnvSecretStore`) and the Ollama
+endpoint `/api/tags`:
+
+| Bundle | gateway markers | `/api/tags` |
+|---|---|---|
+| `browser-app/lib/frontend/bundle.js` | **0** | **0** |
+| `browser-app/lib/frontend/secondary-window.js` | **0** | — |
+| `browser-app/lib/backend/main.js` | **19** | **1** |
+| `electron-app/lib/frontend/bundle.js` | **0** | — |
+| `electron-app/lib/backend/main.js` | **19** | — |
+
+→ Gateway, provider adapters and API-key code exist **only** in the backend bundle.
+
+### Live model test (REAL — not mocked)
+A local Ollama was running but empty; `qwen2.5:0.5b` (~398 MB) was pulled, then a script that
+constructs the **same** Gateway config as `zeu-ai-service.ts` streamed real completions:
+- **chat/stream path**: `health {"ollama":{"ok":true,"latencyMs":37,"models":1}}`; streamed 4
+  token chunks → assembled reply `"Hello, TypeScript!"`.
+- **completion path** (`chatTask('completion', …)` + `collect`): returned
+  `"function add(a: number, b: number): number {\n  return a + b;\n}"` with real usage
+  `{promptTokens:61, completionTokens:20, totalTokens:81}`.
+
+If no model had been present, the same path runs against the gateway `MockProvider` (the backend
+falls back to a clearly-labelled `[mock]` provider when no real provider is reachable, and the
+chat header shows `(mock)` so nothing masquerades as a model). Live validation here is **real**.
+
+### Honest TODO
+- **Diff-preview polish**: inline edit currently applies via a workspace edit after an
+  Apply/Discard prompt (undo reverts). A side-by-side ghost-diff preview would be nicer.
+- **Cloud key UI**: keys are read from backend env only; no in-IDE key entry / OS keychain yet.
+- **Completion tuning**: fixed 350 ms debounce, single-provider routing, no caching/FIM-prompt
+  specialisation; could use model-specific fill-in-middle formats and acceptance telemetry.
+- **Token accounting**: usage is captured per request but not yet aggregated into a dashboard.
+- Chat history is in-widget only (not persisted); no multi-conversation management yet.
