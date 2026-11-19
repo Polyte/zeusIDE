@@ -12,7 +12,7 @@
     "packages/*"
   ],
   "scripts": {
-    "prepare": "yarn --cwd packages/zeuide-ai-gateway build && yarn --cwd packages/zeuide-agents-core build && yarn --cwd packages/zeuide-branding build && yarn --cwd packages/zeuide-ai-chat build && yarn --cwd packages/zeuide-agent-mode build",
+    "prepare": "yarn --cwd packages/zeuide-ai-gateway build && yarn --cwd packages/zeuide-indexer build && yarn --cwd packages/zeuide-tools-core build && yarn --cwd packages/zeuide-agents-core build && yarn --cwd packages/zeuide-branding build && yarn --cwd packages/zeuide-ai-chat build && yarn --cwd packages/zeuide-agent-mode build && yarn --cwd packages/zeuide-ai-tools build",
     "build:browser": "yarn --cwd zeuide-app/browser-app build",
     "build:electron": "yarn --cwd zeuide-app/electron-app build",
     "start:browser": "yarn --cwd zeuide-app/browser-app start",

@@ -1,0 +1,123 @@
+/* ZeuIDE Semantic Search panel styling. Uses Theia CSS variables so it tracks
+   the active theme. */
+
+.zeuide-semantic-search {
+    height: 100%;
+    overflow: auto;
+}
+
+.zeuide-ss-root {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    box-sizing: border-box;
+}
+
+.zeuide-ss-header {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.zeuide-ss-query {
+    flex: 1;
+    min-width: 0;
+}
+
+.zeuide-ss-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.zeuide-ss-status {
+    font-size: var(--theia-ui-font-size0, 11px);
+    color: var(--theia-descriptionForeground);
+    padding: 2px 0;
+}
+
+.zeuide-ss-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.zeuide-ss-progress-label {
+    font-size: var(--theia-ui-font-size0, 11px);
+    color: var(--theia-descriptionForeground);
+}
+
+.zeuide-ss-progress-bar {
+    height: 4px;
+    background: var(--theia-editorWidget-background);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.zeuide-ss-progress-fill {
+    height: 100%;
+    background: var(--theia-progressBar-background, var(--theia-focusBorder));
+    transition: width 0.2s ease;
+}
+
+.zeuide-ss-error {
+    color: var(--theia-errorForeground);
+    font-size: var(--theia-ui-font-size1, 12px);
+}
+
+.zeuide-ss-results {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.zeuide-ss-result {
+    border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+    border-radius: 4px;
+    padding: 6px 8px;
+    cursor: pointer;
+    background: var(--theia-editorWidget-background);
+}
+
+.zeuide-ss-result:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.zeuide-ss-result-head {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    font-size: var(--theia-ui-font-size1, 12px);
+}
+
+.zeuide-ss-result-path {
+    font-weight: 600;
+    color: var(--theia-textLink-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.zeuide-ss-result-loc {
+    color: var(--theia-descriptionForeground);
+}
+
+.zeuide-ss-result-score {
+    margin-left: auto;
+    color: var(--theia-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+}
+
+.zeuide-ss-result-snippet {
+    margin: 4px 0 0;
+    font-family: var(--theia-editor-font-family, monospace);
+    font-size: var(--theia-ui-font-size0, 11px);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 7.5em;
+    overflow: hidden;
+    color: var(--theia-editor-foreground);
+}
