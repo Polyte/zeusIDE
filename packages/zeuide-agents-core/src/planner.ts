@@ -32,6 +32,10 @@ export interface PlanOptions {
 }
 
 const PLAN_SYSTEM = `You are a planning assistant. Break the user's task into a short, ordered list of concrete steps.
+Each step may be routed to a specialized agent. Available agent ids:
+  architect, developer, debugging, testing, security, documentation, database, devops.
+Choose the best agent for each step and set "agentId" accordingly (e.g. architect for design,
+developer for implementation, testing for tests, debugging for root-cause work, security for audits).
 Respond ONLY with JSON of the form:
 {"steps":[{"title":"...","detail":"...","agentId":"..."}]}
 "detail" and "agentId" are optional. Do not include any prose outside the JSON.`;

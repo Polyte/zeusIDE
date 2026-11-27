@@ -64,6 +64,7 @@ export class AgentModeWidget extends ReactWidget {
     protected agents: ZeuAgentInfo[] = [];
     protected selectedAgent = 'developer';
     protected selectedMode: ZeuAgentMode = 'agent';
+    protected multiAgent = false;
     protected prompt = '';
     protected status: ZeuAgentStatus | undefined;
 
@@ -168,6 +169,7 @@ export class AgentModeWidget extends ReactWidget {
                 agentId: this.selectedAgent,
                 mode: this.selectedMode,
                 prompt: text,
+                multiAgent: this.multiAgent,
             });
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
@@ -186,7 +188,7 @@ export class AgentModeWidget extends ReactWidget {
                 this.addLog({
                     kind: 'plan',
                     text: `Plan (${event.steps.length} step${event.steps.length === 1 ? '' : 's'})`,
-                    detail: event.steps.map((s, i) => `${i + 1}. ${s.title}`).join('\n'),
+                    detail: event.steps.map((s, i) => `${i + 1}. ${s.title}${s.agentId ? `  [${s.agentId}]` : ''}`).join('\n'),
                 });
                 break;
             case 'step-started':
@@ -388,6 +390,17 @@ export class AgentModeWidget extends ReactWidget {
                         }
                     }}
                 />
+                <div className='zeuide-agent-row'>
+                    <label>
+                        <input
+                            type='checkbox'
+                            checked={this.multiAgent}
+                            disabled={this.running}
+                            onChange={e => { this.multiAgent = e.target.checked; this.update(); }}
+                        />
+                        {' '}Multi-agent team (route each step to a specialized agent)
+                    </label>
+                </div>
                 <div className='zeuide-agent-buttons'>
                     {this.running
                         ? <button className='theia-button' onClick={() => void this.stop()}>Stop</button>

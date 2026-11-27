@@ -50,6 +50,9 @@ export interface ZeuAgentTaskParams {
     prompt: string;
     /** Optional override of the workspace root (file:// URI). */
     workspaceRoot?: string;
+    /** When true, the orchestrator may route each plan step to a different
+     * specialized agent (multi-agent team run) instead of forcing a single agent. */
+    multiAgent?: boolean;
 }
 
 /** Token/step usage surfaced in the UI. */

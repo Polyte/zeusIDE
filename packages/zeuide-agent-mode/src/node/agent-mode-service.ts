@@ -595,9 +595,17 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                 }
             }
 
-            const result = await orch.execute(params.prompt, {
+            const executeOpts: {
+                mode: Mode;
+                defaultAgentId: string;
+                presetPlan: PlanStep[];
+                signal: AbortSignal;
+                budget: { maxSteps: number; maxTokens: number };
+                agentId?: string;
+                model?: string;
+                cwd?: string;
+            } = {
                 mode,
-                agentId: agent.id,
                 defaultAgentId: agent.id,
                 presetPlan: steps,
                 signal: controller.signal,
@@ -605,7 +613,16 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                     maxSteps: this.config.maxSteps,
                     maxTokens: this.config.maxTokens,
                 },
-            });
+                model,
+            };
+            // Multi-agent team run: leave agentId unset so each plan step is
+            // routed by its own `agentId` (assigned by the planner) instead of
+            // forcing every step onto the single selected agent.
+            if (!params.multiAgent) {
+                executeOpts.agentId = agent.id;
+            }
+
+            const result = await orch.execute(params.prompt, executeOpts);
 
             orch.events.emit({ type: 'done', usage: orch.usage });
 
