@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "ZeuIDE desktop application (Eclipse Theia, electron target)",
   "main": "lib/backend/electron-main.js",
-  "author": "ZeuIDE",
+  "author": "Polyt",
   "license": "MIT",
   "homepage": "https://zeuide.dev",
   "dependencies": {
