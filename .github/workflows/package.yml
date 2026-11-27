@@ -74,3 +74,29 @@ jobs:
           name: zeuide-${{ matrix.os }}
           path: ${{ matrix.artifacts }}
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: zeuide-*
+          merge-multiple: true
+
+      - name: List release assets
+        run: find release-assets -type f -printf '%f\n' | sort
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/**
+          generate_release_notes: true
+          draft: false
+          prerelease: false
