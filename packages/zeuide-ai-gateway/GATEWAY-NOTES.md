@@ -28,7 +28,18 @@ what belongs in the Theia UI layer.
 - **Gemini adapter** — thin, own REST shape: `:streamGenerateContent?alt=sse`,
   `systemInstruction`/`contents` mapping, `:embedContent`, `GET /models`.
 - **Cloud presets** (opt-in, key-gated, OpenAI-compatible): OpenRouter, Groq,
-  GitHub Models, Hugging Face router. No cloud tier is assumed free/unlimited.
+  GitHub Models, Hugging Face router, Venice AI. No cloud tier is assumed
+  free/unlimited.
+- **Venice AI** — the IDE uses the official OpenAI-compatible API
+  (`https://api.venice.ai/api/v1`) with a Bearer key from the backend secret
+  store / `ZEUIDE_VENICE`; `createVeniceFromEnv()` wires it into AI chat,
+  Agent Mode, AI tools and the Model Manager (cloud-tier egress). The legacy
+  **VeniceProvider** implements the browser chat stream from `venice.ai.har`
+  but that host now returns `403 Programmatic use of this API is forbidden by
+  TOS`, so it is reference-only. See `docs/VENICE.md`.
+- **ZeuserviceProvider** — bridge to the stand-alone tool app
+  (`POST {baseURL}/api` → streamed plain text; `GET /api/browse` health probe,
+  no LLM call). Tested over an injected `fetch`.
 - **SecretStore abstraction** — interface + `InMemorySecretStore` +
   `EnvSecretStore` (prefix/normalization, injectable env). Keys flow through a
   lazy `KeyProvider`; **no key value is ever logged**.

@@ -59,7 +59,7 @@ export interface ZeuCompletionParams {
  * selection user-driven while honouring the "no keys in the frontend" rule.
  */
 export interface ZeuAIConfig {
-    /** ollama | lmstudio | llamacpp | vllm | openai-compatible | gemini | … */
+    /** ollama | lmstudio | llamacpp | vllm | openai-compatible | gemini | zeuservice | … */
     provider: string;
     /** Explicit model; empty means "auto-pick from the provider". */
     model: string;

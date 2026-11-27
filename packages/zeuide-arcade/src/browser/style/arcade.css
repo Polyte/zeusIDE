@@ -1,0 +1,19 @@
+.zeuide-arcade { min-width: 320px; }
+.arcade-shell { position: relative; height: 100%; min-height: 420px; box-sizing: border-box; padding: 22px; display: flex; flex-direction: column; gap: 20px; color: var(--theia-foreground); background: radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--theia-button-background) 13%, var(--theia-sideBar-background)), var(--theia-sideBar-background) 72%); }
+.arcade-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.arcade-header h2 { font-size: 24px; margin: 5px 0 3px; }
+.arcade-header p { margin: 0; color: var(--theia-descriptionForeground); }
+.arcade-kicker { letter-spacing: .18em; font-size: 10px; font-weight: 700; color: var(--theia-button-background); }
+.arcade-scores { display: flex; gap: 14px; text-align: right; font-size: 10px; color: var(--theia-descriptionForeground); }
+.arcade-scores span { display: flex; flex-direction: column; gap: 3px; }
+.arcade-scores b { font-size: 17px; color: var(--theia-foreground); }
+.arcade-board { width: min(100%, 500px); aspect-ratio: 1; align-self: center; padding: 7px; box-sizing: border-box; display: grid; grid-template-columns: repeat(20, 1fr); grid-template-rows: repeat(20, 1fr); gap: 2px; border: 1px solid var(--theia-widget-border); border-radius: 12px; background: color-mix(in srgb, var(--theia-editor-background) 90%, transparent); box-shadow: 0 16px 50px #0003; }
+.arcade-cell { border-radius: 3px; background: color-mix(in srgb, var(--theia-foreground) 5%, transparent); }
+.arcade-cell.head { background: var(--theia-button-background); border-radius: 6px; box-shadow: 0 0 12px color-mix(in srgb, var(--theia-button-background) 65%, transparent); }
+.arcade-cell.body { background: color-mix(in srgb, var(--theia-button-background) 62%, var(--theia-editor-background)); }
+.arcade-cell.food { background: #ff6b6b; border-radius: 50%; box-shadow: 0 0 12px #ff6b6b88; }
+.arcade-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 9px; }
+.arcade-controls .secondary { color: var(--theia-foreground); background: var(--theia-button-secondaryBackground); }
+.arcade-controls span { flex-basis: 100%; text-align: center; font-size: 11px; color: var(--theia-descriptionForeground); }
+.arcade-overlay { position: absolute; inset: 28% 15% auto; padding: 22px; border: 1px solid var(--theia-widget-border); border-radius: 10px; text-align: center; background: color-mix(in srgb, var(--theia-sideBar-background) 92%, transparent); box-shadow: 0 8px 30px #0005; font-weight: 700; }
+.arcade-overlay small { display: block; margin-top: 6px; font-weight: 400; color: var(--theia-descriptionForeground); }

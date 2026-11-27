@@ -103,6 +103,9 @@
     white-space: pre-wrap;
     overflow-x: auto;
 }
+.zeuide-mm-ping-error {
+    color: var(--theia-errorForeground, #f14c4c);
+}
 .zeuide-mm-tasks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .zeuide-mm-task { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .zeuide-mm-task > span { font-size: 11px; }

@@ -1,0 +1,67 @@
+:root {
+    --zeuide-panel-opacity: 100%;
+    --zeuide-glass-image: none;
+}
+
+html.zeuide-glass-enabled,
+html.zeuide-glass-enabled body,
+html.zeuide-glass-enabled .theia-app-shell,
+html.zeuide-glass-enabled .theia-app-content,
+html.zeuide-background-enabled,
+html.zeuide-background-enabled body,
+html.zeuide-background-enabled .theia-app-shell,
+html.zeuide-background-enabled .theia-app-content {
+    background-color: transparent !important;
+}
+
+#zeuide-wallpaper {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: var(--zeuide-glass-image);
+    background-position: center;
+    background-size: cover;
+    background-repeat: no-repeat;
+}
+
+.theia-app-shell,
+.theia-app-content,
+.theia-sidePanel,
+.theia-main-content-panel,
+.theia-bottom-content-panel,
+.theia-editor-area,
+.theia-editor,
+.monaco-editor,
+.monaco-editor .margin,
+.monaco-editor-background {
+    background-color: color-mix(in srgb, var(--theia-sideBar-background, #202020) var(--zeuide-panel-opacity), transparent) !important;
+}
+
+.theia-app-shell,
+.theia-app-content { position: relative; z-index: 1; }
+
+/* Keep the application menu completely clear of the window's top-left corner.
+   Linux/electron draws a small frame/shadow there; the default 5px menubar
+   inset could clip the first menu item. */
+#theia-top-panel {
+    padding-left: 6px;
+}
+.lm-Widget.lm-MenuBar {
+    padding-left: 10px;
+}
+
+html.zeuide-glass-enabled .theia-editor,
+html.zeuide-glass-enabled .monaco-editor,
+html.zeuide-background-enabled .theia-editor,
+html.zeuide-background-enabled .monaco-editor { background-color: color-mix(in srgb, var(--theia-editor-background, #1e1e1e) var(--zeuide-panel-opacity), transparent) !important; }
+
+.zeuide-html-preview { min-width: 340px; }
+.html-preview-frame-wrap { height: 100%; min-height: 300px; background: #fff; }
+.html-preview-frame-wrap iframe { width: 100%; height: 100%; min-height: 300px; display: block; border: 0; background: #fff; }
+.html-preview-empty { height: 100%; min-height: 280px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 28px; box-sizing: border-box; text-align: center; color: var(--theia-descriptionForeground); }
+.html-preview-empty h3 { color: var(--theia-foreground); margin: 8px 0 0; }
+.html-preview-empty p { margin: 0; }
+.html-preview-empty > .codicon { font-size: 28px; color: var(--theia-button-background); }
+.html-preview-empty.error { color: var(--theia-errorForeground, #f48771); }
+.html-preview-drop-active { outline: 2px dashed var(--theia-focusBorder); outline-offset: -4px; }

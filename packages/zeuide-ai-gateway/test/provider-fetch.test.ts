@@ -77,6 +77,16 @@ describe('OpenAICompatibleProvider over an injected fetch', () => {
     const provider = new OpenAICompatibleProvider({ id: 'x', baseURL: 'http://h/v1', fetch });
     await expect(provider.listModels()).rejects.toMatchObject({ status: 500, providerId: 'x' });
   });
+
+  it('includes the provider error body in the message (e.g. Venice 402)', async () => {
+    const { fetch } = recordingFetch(() =>
+      new Response('{"error":"Authentication required"}', { status: 402 }),
+    );
+    const provider = new OpenAICompatibleProvider({ id: 'venice', baseURL: 'http://h/v1', fetch });
+    await expect(provider.listModels()).rejects.toThrow(
+      'provider "venice" responded with HTTP 402: {"error":"Authentication required"}',
+    );
+  });
 });
 
 describe('OllamaProvider over an injected fetch', () => {

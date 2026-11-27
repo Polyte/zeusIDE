@@ -24,7 +24,13 @@ export type ProviderKind =
     | 'llamacpp'
     | 'vllm'
     | 'openai-compatible'
-    | 'gemini';
+    | 'groq'
+    | 'openrouter'
+    | 'gemini'
+    | 'venice'
+    | 'opencode'
+    | 'nvidia'
+    | 'unified';
 
 /** All provider kinds, in display order. Local first, cloud last. */
 export const PROVIDER_KINDS: ProviderKind[] = [
@@ -33,13 +39,19 @@ export const PROVIDER_KINDS: ProviderKind[] = [
     'llamacpp',
     'vllm',
     'openai-compatible',
+    'groq',
+    'openrouter',
     'gemini',
+    'venice',
+    'opencode',
+    'nvidia',
+    'unified',
 ];
 
 /** Non-secret config the frontend derives from `zeuide.ai.*` preferences and
  * pushes to the backend. NO API keys here — those go through setApiKey only. */
 export interface ModelManagerConfig {
-    /** Active provider id (ollama | lmstudio | llamacpp | vllm | openai-compatible | gemini). */
+    /** Active provider id (ollama | lmstudio | llamacpp | vllm | openai-compatible | gemini | venice | …). */
     provider: string;
     /** Active model id, '' = auto-pick. */
     model: string;
@@ -78,6 +90,41 @@ export interface ProviderTestResult {
     latencyMs: number;
     modelCount?: number;
     detail?: string;
+}
+
+/**
+ * A user-added OpenAI-compatible endpoint. `keyEnv` is the NAME of a backend
+ * environment variable — never an API key value. Only verified model ids are
+ * persisted and shown in model dropdowns.
+ */
+export interface CustomModelConfigDto {
+    id: string;
+    label: string;
+    baseUrl: string;
+    keyEnv?: string;
+    keyHeader?: string;
+    models: string[];
+    verifiedAt?: number;
+}
+
+/** Result of testing a custom endpoint (health + one real chat ping per model). */
+export interface CustomModelTestResult {
+    ok: boolean;
+    providerId: string;
+    /** Model ids that actually answered a chat request. */
+    models: string[];
+    latencyMs: number;
+    detail?: string;
+}
+
+/** Result of a minimal live chat request against one specific model. */
+export interface ModelPingResult {
+    model: string;
+    provider: string;
+    ok: boolean;
+    latencyMs: number;
+    /** Short reply from the model (or the provider's error text on failure). */
+    text: string;
 }
 
 /** One model listed on a provider, enriched where the provider exposes it. */
@@ -164,6 +211,8 @@ export interface ModelManagerService {
     listModels(providerId?: string): Promise<ModelEntry[]>;
     /** Full details for one model (Ollama /api/show). */
     showModel(id: string, providerId?: string): Promise<ModelDetails>;
+    /** Send a minimal live chat request to one model to prove it works. */
+    pingModel(model: string, providerId?: string): Promise<ModelPingResult>;
     /**
      * Download a model (Ollama /api/pull). Progress ticks stream to the client's
      * `onPullProgress(requestId, …)`; resolves with the final result.
@@ -181,6 +230,16 @@ export interface ModelManagerService {
     setApiKey(provider: string, key: string): Promise<void>;
     /** Whether a key is configured for a provider (boolean only). */
     hasApiKey(provider: string): Promise<boolean>;
+    /** Forget recorded failures so hidden endpoints/models can be re-tested. */
+    resetUnavailable(): Promise<void>;
+    /** List verified user-added endpoints (config only; no key values). */
+    listCustomModels(): Promise<CustomModelConfigDto[]>;
+    /** Test a custom endpoint without saving it. */
+    testCustomModel(config: CustomModelConfigDto): Promise<CustomModelTestResult>;
+    /** Test, then persist only the models that passed a real chat ping. */
+    addCustomModel(config: CustomModelConfigDto): Promise<CustomModelTestResult>;
+    /** Remove a custom endpoint and hide its models everywhere. */
+    removeCustomModel(id: string): Promise<void>;
     dispose(): void;
     setClient(client: ModelManagerClient | undefined): void;
 }

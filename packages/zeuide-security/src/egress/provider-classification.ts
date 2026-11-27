@@ -5,7 +5,7 @@
  * always-allowed, and CLOUD providers as deny-by-default. This mirrors the set
  * used by `@zeuide/ai-gateway`'s presets: local = ollama / lmstudio / llamacpp /
  * vllm (+ localhost custom endpoints); cloud = openrouter / groq / gemini /
- * github / hf and any other.
+ * venice / github / hf and any other.
  *
  * Classification is intentionally conservative: anything NOT provably local is
  * treated as cloud (fail-closed). A caller can still pass an explicit `isLocal`
@@ -37,6 +37,12 @@ export const CLOUD_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'huggingface',
   'openai',
   'anthropic',
+  'venice',
+  'opencode',
+  'nvidia',
+  // Unified catalog can route to Venice/OpenCode; its reported base URL is the
+  // local Ollama default, so it must not inherit a "local" classification.
+  'unified',
 ]);
 
 const LOCAL_HOST_RE = /^(https?:\/\/)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1)(:\d+)?/i;

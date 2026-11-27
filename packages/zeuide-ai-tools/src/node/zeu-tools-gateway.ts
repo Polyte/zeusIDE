@@ -23,6 +23,12 @@ import {
     createLlamaCpp,
     createVLLM,
     createGemini,
+    createGroq,
+    createOpenRouter,
+    createVeniceFromEnv,
+    createOpenCode,
+    createNvidia,
+    createUnified,
     OpenAICompatibleProvider,
     EnvSecretStore,
     secretKeyProvider,
@@ -32,9 +38,10 @@ import {
     type TaskConfig,
     type ChatRequest as GatewayChatRequest
 } from '@zeuide/ai-gateway';
+import { getCustomModelStore } from '@zeuide/ai-gateway/node';
 import type { EmbeddingProvider } from '@zeuide/indexer';
 import type { ChatRunner, ChatRequest as ToolsChatRequest, ChatChunk as ToolsChatChunk } from '@zeuide/tools-core';
-import { getSharedSecurity } from '@zeuide/security';
+import { getSharedSecurity, getModelAvailability } from '@zeuide/security';
 import { AIToolsConfig } from '../common/protocol';
 
 /** Chat/analysis model used when the provider lists nothing and the user has
@@ -61,6 +68,9 @@ export class ZeuToolsGateway {
 
     protected gatewayInstance: Gateway | undefined;
     protected primaryProvider: LLMProvider | undefined;
+
+    /** Changes when a verified custom endpoint is added or removed. */
+    protected customSourcesKey = '';
 
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
 
@@ -120,12 +130,23 @@ export class ZeuToolsGateway {
 
     /** Chat/analysis model id (explicit > config > fallback). */
     chatModel(): string {
-        return this.config.model || FALLBACK_CHAT_MODEL;
+        const configured = this.config.model || FALLBACK_CHAT_MODEL;
+        // A model that failed a real dispatch in Model Manager, chat or Agent
+        // Mode is never silently reused by the AI tools.
+        return getModelAvailability().isModelUsable(this.config.provider, configured)
+            ? configured
+            : FALLBACK_CHAT_MODEL;
     }
 
     /** Embeddings model id (explicit > config > default). */
     embedModel(): string {
         return this.config.embedModel || DEFAULT_EMBED_MODEL;
+    }
+
+    protected customSourcesSignature(): string {
+        return getCustomModelStore().list()
+            .map(c => `${c.id}:${c.models.join(',')}`)
+            .join('|');
     }
 
     provider(): LLMProvider {
@@ -148,13 +169,20 @@ export class ZeuToolsGateway {
             case 'llamacpp': return DEFAULT_BASES.llamacpp;
             case 'vllm': return DEFAULT_BASES.vllm;
             case 'gemini': return DEFAULT_BASES.gemini;
+            case 'groq': return DEFAULT_BASES.groq;
+            case 'openrouter': return DEFAULT_BASES.openrouter;
+            case 'venice': return DEFAULT_BASES.venice;
+            case 'opencode': return DEFAULT_BASES.opencode;
+            case 'nvidia': return DEFAULT_BASES.nvidia;
+            case 'unified': return DEFAULT_BASES.ollama;
             case 'ollama':
             default: return DEFAULT_BASES.ollama;
         }
     }
 
     protected ensure(): void {
-        if (!this.gatewayInstance) {
+        const signature = this.customSourcesSignature();
+        if (!this.gatewayInstance || signature !== this.customSourcesKey) {
             this.rebuild();
         }
     }
@@ -177,6 +205,7 @@ export class ZeuToolsGateway {
             tasks,
             defaultTimeoutMs: 120_000
         });
+        this.customSourcesKey = this.customSourcesSignature();
     }
 
     protected createProvider(id: string, baseUrl: string): LLMProvider {
@@ -199,6 +228,42 @@ export class ZeuToolsGateway {
                 return createGemini({
                     apiKey: secretKeyProvider(this.secrets, 'gemini'),
                     baseURL: baseUrl || DEFAULT_BASES.gemini
+                });
+            case 'groq':
+                return createGroq({
+                    apiKey: secretKeyProvider(this.secrets, 'groq'),
+                    baseURL: baseUrl || DEFAULT_BASES.groq
+                });
+            case 'openrouter':
+                return createOpenRouter({
+                    apiKey: secretKeyProvider(this.secrets, 'openrouter'),
+                    baseURL: baseUrl || DEFAULT_BASES.openrouter
+                });
+            case 'venice':
+                // Official OpenAI-compatible Venice API; key from the backend
+                // secret store or env (browser endpoint forbids programmatic use).
+                return createVeniceFromEnv({
+                    apiKey: secretKeyProvider(this.secrets, 'venice'),
+                    baseURL: baseUrl || DEFAULT_BASES.venice,
+                });
+            case 'opencode':
+                return createOpenCode({
+                    apiKey: secretKeyProvider(this.secrets, 'opencode'),
+                    baseURL: baseUrl || DEFAULT_BASES.opencode,
+                });
+            case 'nvidia':
+                return createNvidia({
+                    apiKey: secretKeyProvider(this.secrets, 'nvidia'),
+                    baseURL: baseUrl || DEFAULT_BASES.nvidia,
+                });
+            case 'unified':
+                return createUnified({
+                    apiKeys: {
+                        opencode: secretKeyProvider(this.secrets, 'opencode'),
+                        nvidia: secretKeyProvider(this.secrets, 'nvidia'),
+                        venice: secretKeyProvider(this.secrets, 'venice'),
+                    },
+                    extraSources: getCustomModelStore().unifiedSources(),
                 });
             default:
                 return createOllama({ baseURL: baseUrl || DEFAULT_BASES.ollama });

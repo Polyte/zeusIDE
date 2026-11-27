@@ -176,6 +176,45 @@ const openrouter = createOpenRouter({
 const gemini = createGemini({ apiKey: () => secrets.get('gemini') });
 ```
 
+### Bridge: the stand-alone tool app (`ZeuserviceProvider`)
+
+`ZeuserviceProvider` (id `zeuservice`) is a bridge to the stand-alone tool
+app — a Next.js chat interface (e.g. running at `http://localhost:3000`) whose
+`POST /api` — the route in its `src/app/api/route.js` — answers a
+`{ messages, web? }` request with the final answer as a streamed plain-text
+body. The tool owns its model and keys (it calls its own Groq endpoint), so
+ZeuIDE needs no API key of its own: the provider lists the tool's single
+model (`openai/gpt-oss-120b`) and its health probe is `GET /api/browse` (no
+LLM call). With the default base URL the app is classified LOCAL by the egress
+gate; a remote `baseURL` is treated as cloud and requires consent.
+
+Wire it up in ZeuIDE: `zeuide.ai.provider = "zeuservice"`, point
+`zeuide.ai.baseUrl` at the app if it isn't serving on port 3000, and run the
+tool with `npm run dev` (the tool's chat route rejects requests without a
+matching origin header in production mode). The tool's `web` flag is
+forwarded through `ChatRequest.extra`: `web: true` enables its automatic
+live-web enrichment, `'always'` forces a search, `false` disables it — unset
+means the tool's own auto-detection.
+
+### Venice AI
+
+The IDE's `venice` provider uses Venice's **official, OpenAI-compatible API** at
+`https://api.venice.ai/api/v1` (`POST /chat/completions`, `GET /models`),
+authenticated with a Bearer API key from https://venice.ai/settings/api. The
+key is resolved by the backend secret store or, for headless installs, from
+`ZEUIDE_VENICE` (aliases: `ZEUIDE_VENICE_API_KEY` / `VENICE_API_KEY`). Optional
+`ZEUIDE_VENICE_BASE_URL` retargets the endpoint. Venice returns HTTP 402 for a
+*missing* key as well as for insufficient balance; see `docs/VENICE.md`. Model IDs are listed by `GET /api/v1/models` (no key
+needed) — they change often; the old browser default
+`deepseek-v4-1-flash-uncensored` is still available.
+
+`VeniceProvider` and `createVenice()` implement the browser chat stream from
+`venice.ai.har` and are kept only as a reference implementation: that endpoint
+now replies `403 Programmatic use of this API is forbidden by TOS`, so it must
+not be used by headless clients. See `docs/VENICE.md` for details. Selecting
+`venice` works in AI chat, Agent Mode, the AI tools and the Model Manager; it is
+classified as cloud for the egress gate.
+
 ---
 
 ## Secure key storage

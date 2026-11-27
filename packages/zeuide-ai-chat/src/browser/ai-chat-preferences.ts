@@ -22,15 +22,23 @@ export const zeuAiPreferenceSchema: PreferenceSchema = {
     properties: {
         [PREF_PROVIDER]: {
             type: 'string',
-            enum: ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'openai-compatible', 'gemini'],
+            enum: ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'openai-compatible', 'gemini', 'zeuservice', 'trae', 'venice', 'opencode', 'nvidia', 'unified'],
             default: 'ollama',
             description: 'ZeuIDE AI provider. Local providers (ollama/lmstudio/llamacpp/vllm) need no API key. '
-                + 'Cloud keys are read from the backend environment only (e.g. ZEUIDE_GEMINI), never the browser.'
+                + 'The `zeuservice` bridge talks to the stand-alone tool app (run it with `npm run dev`); '
+                + 'the tool uses its own model and keys. `nvidia` is NVIDIA AI Endpoints (Mistral models '
+                + 'appear as `mistralai/...`). `unified` shows one catalog spanning local Ollama, OpenCode, '
+                + 'NVIDIA and Venice (use namespaced model ids like `ollama/qwen2.5:0.5b`). Cloud keys '
+                + '(ZEUIDE_VENICE / ZEUIDE_OPENCODE / ZEUIDE_NVIDIA) are read from the backend environment '
+                + 'or secret store only, never the browser.'
         },
         [PREF_MODEL]: {
             type: 'string',
             default: '',
-            description: 'Model id for chat/edit. Leave empty to auto-pick the first model the provider reports.'
+            description: 'Model id for chat/edit. Leave empty to auto-pick the first model the provider reports. '
+                + 'Clear this when switching providers (e.g. to Venice), otherwise a model id from the previous '
+                + 'provider is sent and the new provider will report it as unknown. With `unified`, use '
+                + '`source/model` ids (e.g. `ollama/qwen2.5:0.5b`, `nvidia/mistralai/mistral-large-latest`).'
         },
         [PREF_CODE_MODEL]: {
             type: 'string',
@@ -40,7 +48,7 @@ export const zeuAiPreferenceSchema: PreferenceSchema = {
         [PREF_BASE_URL]: {
             type: 'string',
             default: '',
-            description: 'Override the provider base URL. Empty = provider default (e.g. http://localhost:11434 for Ollama).'
+            description: 'Override the provider base URL. Empty = provider default (e.g. http://localhost:11434 for Ollama; the tool app for `zeuservice`, e.g. http://localhost:3000).'
         },
         [PREF_COMPLETION_ENABLED]: {
             type: 'boolean',

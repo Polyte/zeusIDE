@@ -23,9 +23,12 @@ describe('provider classification', () => {
     }
   });
   it('treats cloud providers as not local', () => {
-    for (const id of ['openrouter', 'groq', 'gemini', 'github', 'hf', 'openai', 'anthropic']) {
+    for (const id of ['openrouter', 'groq', 'gemini', 'venice', 'opencode', 'nvidia', 'unified', 'github', 'hf', 'openai', 'anthropic']) {
       expect(isLocalProvider(id)).toBe(false);
     }
+  });
+  it('does not treat the unified catalog as local even with a localhost base URL', () => {
+    expect(isLocalProvider('unified', 'http://localhost:11434')).toBe(false);
   });
   it('treats a custom localhost endpoint as local and a remote one as cloud', () => {
     expect(isLocalProvider('openai-compatible', 'http://localhost:1234/v1')).toBe(true);

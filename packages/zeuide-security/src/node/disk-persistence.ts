@@ -10,6 +10,7 @@
  * with an explicit dir):
  *   - consent.json  — cloud-egress ConsentRecord[]  (grant/revoke/clear)
  *   - trust.json    — WorkspaceTrustRecord[]         (trust set/delete)
+ *   - availability.json — failed endpoints/models    (hidden from catalogs)
  *   - audit.log     — append-only JSONL audit stream
  *
  * All reads tolerate a missing or corrupt file (start empty, never throw out of
@@ -30,7 +31,17 @@ import {
   type TrustState,
 } from '../trust/workspace-trust.js';
 import { FileAuditSink } from '../audit/audit-log.js';
-import { getSharedSecurity, type SecurityPersistence } from '../shared-security.js';
+import {
+  InMemoryAvailabilityStore,
+  type AvailabilityStore,
+  type ModelAvailabilityRecord,
+  type ProviderAvailabilityRecord,
+} from '../availability/model-availability.js';
+import {
+  getSharedSecurity,
+  type SecurityPersistence,
+} from '../shared-security.js';
+import { getModelAvailability } from '../availability/model-availability.js';
 
 /** Resolve (and create) the ZeuIDE state dir. Default `~/.zeuide`. */
 export function resolveZeuideDir(override?: string): string {
@@ -119,6 +130,68 @@ export class DiskWorkspaceTrustStore extends InMemoryWorkspaceTrustStore {
   }
 }
 
+interface AvailabilityFile {
+  providers?: ProviderAvailabilityRecord[];
+  models?: ModelAvailabilityRecord[];
+}
+
+/** Read `availability.json`, tolerating a missing or corrupt file. */
+function loadAvailability(file: string): AvailabilityFile {
+  try {
+    const data: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+    const obj = data as AvailabilityFile;
+    return {
+      ...(Array.isArray(obj.providers) ? { providers: obj.providers } : {}),
+      ...(Array.isArray(obj.models) ? { models: obj.models } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Availability store backed by `availability.json`. Only recorded FAILURES are
+ * persisted: success clears the record, so a model comes back as soon as a real
+ * dispatch works again (or the user presses "Reset hidden").
+ */
+export class DiskAvailabilityStore extends InMemoryAvailabilityStore {
+  private readonly file: string;
+
+  constructor(dir: string) {
+    const file = path.join(dir, 'availability.json');
+    super(loadAvailability(file));
+    this.file = file;
+  }
+
+  override markModel(record: Parameters<AvailabilityStore['markModel']>[0]): void {
+    super.markModel(record);
+    this.persist();
+  }
+
+  override markProvider(record: Parameters<AvailabilityStore['markProvider']>[0]): void {
+    super.markProvider(record);
+    this.persist();
+  }
+
+  override clearProvider(providerId: string): void {
+    super.clearProvider(providerId);
+    this.persist();
+  }
+
+  override clearAll(): void {
+    super.clearAll();
+    this.persist();
+  }
+
+  private persist(): void {
+    writeJson(this.file, {
+      providers: this.listProviderRecords(),
+      models: this.listModelRecords(),
+    });
+  }
+}
+
 /**
  * Build the full disk-backed persistence bundle for `dir` (default `~/.zeuide`).
  * The returned object satisfies {@link SecurityPersistence} and can be handed to
@@ -132,7 +205,8 @@ export function createDiskPersistence(dir?: string): SecurityPersistence {
     path: path.join(resolved, 'audit.log'),
     appendLine: (p, line) => fs.appendFileSync(p, line),
   });
-  return { dir: resolved, consent, trust, auditSink };
+  const availability = new DiskAvailabilityStore(resolved);
+  return { dir: resolved, consent, trust, auditSink, availability };
 }
 
 /**
@@ -144,5 +218,9 @@ export function createDiskPersistence(dir?: string): SecurityPersistence {
 export function enableSharedSecurityPersistence(dir?: string): string {
   const persistence = createDiskPersistence(dir);
   // Always returns a dir here since `persistence` is provided; coalesce for the type.
-  return getSharedSecurity().configurePersistence({ dir: persistence.dir, persistence }) ?? persistence.dir;
+  const result = getSharedSecurity().configurePersistence({ dir: persistence.dir, persistence }) ?? persistence.dir;
+  if (persistence.availability) {
+    getModelAvailability().configurePersistence(persistence.availability);
+  }
+  return result;
 }

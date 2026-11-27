@@ -47,7 +47,24 @@ export {
 } from './providers/openai-compatible.js';
 export { OllamaProvider, ollamaEventsToChunks, type OllamaConfig } from './providers/ollama.js';
 export { GeminiProvider, geminiEventsToChunks, type GeminiConfig } from './providers/gemini.js';
+export { ZeuserviceProvider, type ZeuserviceConfig } from './providers/zeuservice.js';
+export {
+  TraeEndpoints,
+  TraeProvider,
+  createTrae,
+  TRAE_ENDPOINTS,
+  type TraeEndpointService,
+  type TraeEndpointsConfig,
+} from './providers/trae.js';
+export {
+  VeniceProvider,
+  veniceEventsToChunks,
+  VENICE_DEFAULT_BASE,
+  VENICE_DEFAULT_MODEL,
+  type VeniceConfig,
+} from './providers/venice.js';
 export { MockProvider, type MockProviderConfig } from './providers/mock.js';
+export { UnifiedProvider, type UnifiedSource } from './providers/unified.js';
 
 // Streaming primitives (useful for custom adapters)
 export {
@@ -76,9 +93,25 @@ export {
   createGitHubModels,
   createHuggingFace,
   createGemini,
+  createVenice,
+  createVeniceFromEnv,
+  createOpenCode,
+  createNvidia,
+  createUnified,
+  type OpenCodeOptions,
+  type NvidiaOptions,
+  type UnifiedOptions,
   type LocalOpenAICompatibleOptions,
   type CloudOptions,
 } from './config/presets.js';
+export {
+  createCustomProvider,
+  VerifiedCustomProvider,
+  customKeyProvider,
+  customSourceId,
+  normalizeCustomId,
+  type CustomModelConfig,
+} from './custom-models.js';
 export { defaultLocalTasks } from './config/tasks.js';
 
 // Secrets

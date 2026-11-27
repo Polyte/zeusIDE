@@ -26,8 +26,10 @@ import {
     ProviderStatus,
     ModelEntry,
     ModelDetails,
+    ModelPingResult,
     PullProgress,
-    PROVIDER_KINDS,
+    CustomModelConfigDto,
+    CustomModelTestResult,
 } from '../common/model-manager-protocol';
 import { ModelManagerClientImpl } from './model-manager-client';
 import { ZeuModelConfigReader, TASK_KINDS } from './dashboard-preferences';
@@ -78,9 +80,25 @@ export class ModelManagerWidget extends ReactWidget {
     protected details: ModelDetails | undefined;
     protected detailsFor = '';
 
+    /** Per-model live ping: which row is busy and the last result. */
+    protected pinging = '';
+    protected pingResult: ModelPingResult | undefined;
+
     protected baseUrlInput = '';
     protected keyProviderInput = 'gemini';
     protected keyInput = '';
+
+    /** Custom endpoint form. `keyEnv` is a backend env var NAME, not a key. */
+    protected custom: CustomModelConfigDto = {
+        id: '', label: '', baseUrl: '', keyEnv: '', keyHeader: 'Authorization', models: []
+    };
+    protected customModels: CustomModelConfigDto[] = [];
+    protected customModelsText = '';
+    protected customTesting = false;
+    protected customTestResult: CustomModelTestResult | undefined;
+
+    /** Set after a successful Test, so a second click persists verified models. */
+    protected customVerified: CustomModelConfigDto | undefined;
 
     @postConstruct()
     protected init(): void {
@@ -117,18 +135,30 @@ export class ModelManagerWidget extends ReactWidget {
         this.update();
         try {
             await this.service.configure(this.configReader.read());
-            const [providers, models] = await Promise.all([
+            const [providers, models, customModels] = await Promise.all([
                 this.service.getProviders(),
                 this.service.listModels().catch(() => [] as ModelEntry[]),
+                this.service.listCustomModels().catch(() => [] as CustomModelConfigDto[]),
             ]);
             this.providers = providers;
             this.models = models;
+            this.customModels = customModels;
             this.config = this.configReader.read();
         } catch (err) {
             this.messageService.error(`Model Manager refresh failed: ${this.errMsg(err)}`);
         } finally {
             this.loading = false;
             this.update();
+        }
+    }
+
+    protected async resetUnavailable(): Promise<void> {
+        try {
+            await this.service.resetUnavailable();
+            this.messageService.info('Cleared hidden endpoint/model failures. Refresh will re-test them.');
+            await this.refresh();
+        } catch (err) {
+            this.messageService.error(`Reset failed: ${this.errMsg(err)}`);
         }
     }
 
@@ -199,6 +229,99 @@ export class ModelManagerWidget extends ReactWidget {
         }
     }
 
+    // ---------- custom endpoint actions ----------
+
+    protected customDto(): CustomModelConfigDto {
+        return {
+            ...this.custom,
+            id: (this.custom.id || this.custom.label).trim(),
+            label: this.custom.label.trim(),
+            baseUrl: this.custom.baseUrl.trim(),
+            keyEnv: this.custom.keyEnv?.trim() || undefined,
+            keyHeader: this.custom.keyHeader?.trim() || undefined,
+            models: this.customModelsText.split(/[,\n]/).map(s => s.trim()).filter(Boolean),
+        };
+    }
+
+    /** Test without saving. On success enables "Add verified models". */
+    protected async testCustom(): Promise<void> {
+        if (this.customTesting) { return; }
+        const dto = this.customDto();
+        if (!dto.baseUrl) {
+            this.messageService.warn('Enter the custom endpoint base URL (include /v1).');
+            return;
+        }
+        this.customTesting = true;
+        this.customTestResult = undefined;
+        this.customVerified = undefined;
+        this.update();
+        try {
+            const result = await this.service.testCustomModel(dto);
+            this.customTestResult = result;
+            if (result.ok) {
+                this.customVerified = dto;
+                this.messageService.info(
+                    `Connection OK in ${result.latencyMs}ms — ${result.models.length} working model(s): ${result.models.join(', ')}`
+                );
+            } else {
+                this.messageService.warn(`Connection failed: ${result.detail ?? 'no working models'}`);
+            }
+        } catch (err) {
+            this.messageService.error(`Connection test failed: ${this.errMsg(err)}`);
+        } finally {
+            this.customTesting = false;
+            this.update();
+        }
+    }
+
+    /** Persist only after a successful real-chat test, then refresh every list. */
+    protected async addCustomVerified(): Promise<void> {
+        if (!this.customVerified || this.customTesting) { return; }
+        this.customTesting = true;
+        this.update();
+        try {
+            const result = await this.service.addCustomModel(this.customVerified);
+            if (!result.ok) {
+                this.messageService.warn(`Could not save endpoint: ${result.detail ?? 'test failed'}`);
+                return;
+            }
+            this.messageService.info(
+                `Added ${result.models.length} verified model(s): ${result.models.join(', ')}`
+            );
+            this.custom = { id: '', label: '', baseUrl: '', keyEnv: '', keyHeader: 'Authorization', models: [] };
+            this.customModelsText = '';
+            this.customVerified = undefined;
+            // The chat/Agent model dropdowns list models for the active provider.
+            // Switch to `unified` and preselect the first verified model so the
+            // custom endpoint is immediately usable (otherwise the dropdown
+            // keeps showing only the old provider's models).
+            if (result.models.length > 0) {
+                const namespaced = `${result.providerId}/${result.models[0]}`;
+                await this.configReader.setProvider('unified');
+                await this.configReader.setModel(namespaced);
+                this.config = this.configReader.read();
+            }
+            // Refreshing updates Model Manager, the status call rebuilds the
+            // unified provider so chat/Agent dropdowns see the new models.
+            await this.refresh();
+        } catch (err) {
+            this.messageService.error(`Could not save endpoint: ${this.errMsg(err)}`);
+        } finally {
+            this.customTesting = false;
+            this.update();
+        }
+    }
+
+    protected async removeCustom(id: string): Promise<void> {
+        try {
+            await this.service.removeCustomModel(id);
+            this.messageService.info(`Removed custom endpoint '${id}'.`);
+            await this.refresh();
+        } catch (err) {
+            this.messageService.error(`Could not remove endpoint: ${this.errMsg(err)}`);
+        }
+    }
+
     protected async showDetails(model: string): Promise<void> {
         if (this.detailsFor === model && this.details) {
             this.details = undefined;
@@ -216,6 +339,32 @@ export class ModelManagerWidget extends ReactWidget {
             this.detailsFor = '';
         }
         this.update();
+    }
+
+    /** Send a real minimal chat request to prove this exact model works. */
+    protected async pingModel(model: string): Promise<void> {
+        if (this.pinging) { return; }
+        this.pinging = model;
+        this.pingResult = undefined;
+        this.update();
+        try {
+            const result = await this.service.pingModel(model);
+            this.pingResult = result;
+            if (result.ok) {
+                this.messageService.info(
+                    `Ping ${model}: OK in ${result.latencyMs}ms — reply: ${result.text}`
+                );
+            } else {
+                this.messageService.warn(`Ping ${model}: failed — ${result.text}`);
+                // A failed real dispatch removes the model from the catalog.
+                await this.refresh();
+            }
+        } catch (err) {
+            this.messageService.error(`Ping failed: ${this.errMsg(err)}`);
+        } finally {
+            this.pinging = '';
+            this.update();
+        }
     }
 
     protected async removeModel(model: string): Promise<void> {
@@ -281,13 +430,92 @@ export class ModelManagerWidget extends ReactWidget {
                         onClick={() => void this.refresh()}>
                         {this.loading ? 'Refreshing…' : 'Refresh'}
                     </button>
+                    <button className='theia-button secondary' disabled={this.loading}
+                        title='Re-test endpoints and models that were hidden after a failure'
+                        onClick={() => void this.resetUnavailable()}>
+                        Reset hidden
+                    </button>
+                </div>
+                <div className='zeuide-mm-muted'>
+                    Endpoints that fail a health/key check and models that fail a real ping are hidden.
+                    Refresh re-probes; Reset hidden re-tests removed entries.
                 </div>
                 {this.renderProviders()}
                 {this.renderPull()}
                 {this.renderModels()}
                 {this.renderTasks()}
                 {this.renderEndpointAndKey()}
+                {this.renderCustomModels()}
             </div>
+        );
+    }
+
+    protected renderCustomModels(): React.ReactNode {
+        const r = this.customTestResult;
+        return (
+            <section className='zeuide-mm-section'>
+                <h3>Custom models (OpenAI-compatible)</h3>
+                <div className='zeuide-mm-muted'>
+                    Add any OpenAI-compatible endpoint. Give it a name, base URL (including <code>/v1</code>),
+                    optionally the NAME of a backend env var holding its API key, and model id(s).
+                    Nothing is saved until a real chat ping succeeds; verified models then appear in
+                    the chat and Agent Mode dropdowns with a <code>custom-&lt;name&gt;/</code> prefix.
+                </div>
+                {this.customModels.length > 0 &&
+                    <div className='zeuide-mm-models'>
+                        {this.customModels.map(c => (
+                            <div className='zeuide-mm-model' key={c.id}>
+                                <div className='zeuide-mm-model-main'>
+                                    <span className='zeuide-mm-model-id'>{c.label || c.id}</span>
+                                    <span className='zeuide-mm-model-meta'>
+                                        {c.baseUrl} · {c.models.length} verified model(s)
+                                        {c.keyEnv ? ` · key env ${c.keyEnv}` : ' · no key'}
+                                    </span>
+                                </div>
+                                <div className='zeuide-mm-model-actions'>
+                                    <button className='theia-button secondary'
+                                        onClick={() => void this.removeCustom(c.id)}>Remove</button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>}
+                <div className='zeuide-mm-row'>
+                    <input className='theia-input' placeholder='Name (e.g. My Provider)'
+                        value={this.custom.label}
+                        onChange={e => { this.custom.label = e.target.value; this.update(); }} />
+                    <input className='theia-input' placeholder='Base URL (https://host/v1)'
+                        value={this.custom.baseUrl}
+                        onChange={e => { this.custom.baseUrl = e.target.value; this.update(); }} />
+                </div>
+                <div className='zeuide-mm-row'>
+                    <input className='theia-input' placeholder='API key env var NAME (optional)'
+                        value={this.custom.keyEnv ?? ''}
+                        onChange={e => { this.custom.keyEnv = e.target.value; this.update(); }} />
+                    <input className='theia-input' placeholder='Key header (default Authorization)'
+                        value={this.custom.keyHeader ?? ''}
+                        onChange={e => { this.custom.keyHeader = e.target.value; this.update(); }} />
+                </div>
+                <div className='zeuide-mm-row'>
+                    <input className='theia-input' placeholder='Model id(s), comma-separated (empty = auto-detect first)'
+                        value={this.customModelsText}
+                        onChange={e => { this.customModelsText = e.target.value; this.update(); }} />
+                    <button className='theia-button secondary' disabled={this.customTesting}
+                        onClick={() => void this.testCustom()}>
+                        {this.customTesting ? 'Testing…' : 'Test connection'}
+                    </button>
+                    <button className='theia-button' disabled={!this.customVerified || this.customTesting}
+                        title='Save only the models that passed the real chat ping'
+                        onClick={() => void this.addCustomVerified()}>
+                        Add verified models
+                    </button>
+                </div>
+                {r &&
+                    <pre className={`zeuide-mm-details ${r.ok ? '' : 'zeuide-mm-ping-error'}`}>
+{`${r.providerId} · ${r.latencyMs}ms · ${r.ok ? 'OK' : 'FAILED'}\n${r.ok
+    ? `working models: ${r.models.join(', ')}`
+    : (r.detail ?? 'no detail')}`}
+                    </pre>}
+            </section>
         );
     }
 
@@ -330,7 +558,7 @@ export class ModelManagerWidget extends ReactWidget {
                 <div className='zeuide-mm-row'>
                     <input className='theia-input' placeholder='e.g. qwen2.5:0.5b'
                         value={this.pullName} disabled={this.pulling}
-                        onChange={e => { this.pullName = e.target.value; }} />
+                        onChange={e => { this.pullName = e.target.value; this.update(); }} />
                     <button className='theia-button' disabled={this.pulling || !this.pullName.trim()}
                         onClick={() => void this.startPull()}>Pull</button>
                     {this.pulling &&
@@ -372,6 +600,12 @@ export class ModelManagerWidget extends ReactWidget {
                                     </span>
                                 </div>
                                 <div className='zeuide-mm-model-actions'>
+                                    <button className='theia-button secondary'
+                                        disabled={this.pinging === m.id}
+                                        title='Send a minimal live chat request to this model'
+                                        onClick={() => void this.pingModel(m.id)}>
+                                        {this.pinging === m.id ? 'Pinging…' : 'Ping'}
+                                    </button>
                                     <button className='theia-button secondary' disabled={isDefault}
                                         onClick={() => void this.setDefaultModel(m.id)}>
                                         {isDefault ? 'Default' : 'Set default'}
@@ -381,6 +615,10 @@ export class ModelManagerWidget extends ReactWidget {
                                     <button className='theia-button secondary'
                                         onClick={() => void this.removeModel(m.id)}>Remove</button>
                                 </div>
+                                {this.pingResult?.model === m.id &&
+                                    <pre className={`zeuide-mm-details ${this.pingResult.ok ? '' : 'zeuide-mm-ping-error'}`}>
+{`ping ${this.pingResult.model} · ${this.pingResult.provider} · ${this.pingResult.latencyMs}ms · ${this.pingResult.ok ? 'OK' : 'FAILED'}\n${this.pingResult.text}`}
+                                    </pre>}
                                 {this.detailsFor === m.id &&
                                     <pre className='zeuide-mm-details'>{this.renderDetailsText()}</pre>}
                             </div>
@@ -439,23 +677,25 @@ export class ModelManagerWidget extends ReactWidget {
                 <div className='zeuide-mm-row'>
                     <input className='theia-input' placeholder='Base URL (empty = provider default)'
                         value={this.baseUrlInput}
-                        onChange={e => { this.baseUrlInput = e.target.value; }} />
+                        onChange={e => { this.baseUrlInput = e.target.value; this.update(); }} />
                     <button className='theia-button secondary' onClick={() => void this.saveBaseUrl()}>Save URL</button>
                 </div>
                 <div className='zeuide-mm-row'>
                     <select className='theia-select' value={this.keyProviderInput}
-                        onChange={e => { this.keyProviderInput = e.target.value; }}>
-                        {['gemini', 'openai', ...PROVIDER_KINDS.filter(k => k === 'openai-compatible')].map(p =>
-                            <option key={p} value={p === 'openai-compatible' ? 'openai' : p}>{p}</option>)}
+                        onChange={e => { this.keyProviderInput = e.target.value; this.update(); }}>
+                        {['gemini', 'openai', 'venice', 'opencode', 'nvidia', 'groq', 'openrouter'].map(p =>
+                            <option key={p} value={p}>{p}</option>)}
                     </select>
                     <input className='theia-input' type='password' placeholder='API key (write-only)'
                         value={this.keyInput}
-                        onChange={e => { this.keyInput = e.target.value; }} />
+                        onChange={e => { this.keyInput = e.target.value; this.update(); }} />
                     <button className='theia-button secondary' onClick={() => void this.saveKey()}>Save key</button>
                 </div>
                 <div className='zeuide-mm-muted'>
                     Keys are sent to the backend only and never read back into the browser.
-                    Local providers (ollama/lmstudio/llamacpp/vllm) need no key.
+                    Local providers (ollama/lmstudio/llamacpp/vllm) need no key. Venice uses
+                    an API key from https://venice.ai/settings/api (see docs/VENICE.md).
+                    NVIDIA uses an `nvapi-…` key from build.nvidia.com (env ZEUIDE_NVIDIA).
                 </div>
             </section>
         );

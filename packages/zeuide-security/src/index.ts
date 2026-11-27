@@ -63,6 +63,19 @@ export {
   type SharedSecurityStatus,
 } from './shared-security.js';
 
+// Live endpoint/model availability (which real chat dispatches worked)
+export {
+  InMemoryAvailabilityStore,
+  ModelAvailability,
+  getModelAvailability,
+  hasProviderKey,
+  PROVIDER_KEY_ENV_VARS,
+  __resetModelAvailabilityForTests,
+  type AvailabilityStore,
+  type ModelAvailabilityRecord,
+  type ProviderAvailabilityRecord,
+} from './availability/model-availability.js';
+
 // Workspace trust
 export {
   WorkspaceTrust,

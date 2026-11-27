@@ -19,7 +19,8 @@ import {
     ZeuSecretWarning
 } from '../common/protocol';
 import { ZeuAIClientImpl } from './ai-chat-client';
-import { ZeuAIConfigReader } from './ai-chat-preferences';
+import { PREF_MODEL, PREF_PROVIDER, ZeuAIConfigReader } from './ai-chat-preferences';
+import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
 
 export const AI_CHAT_WIDGET_ID = 'zeuide-ai-chat';
 
@@ -47,10 +48,15 @@ export class AIChatWidget extends ReactWidget {
     @inject(ZeuAIConfigReader)
     protected readonly configReader: ZeuAIConfigReader;
 
+    @inject(PreferenceService)
+    protected readonly preferences: PreferenceService;
+
     protected transcript: TranscriptEntry[] = [];
     protected inputValue = '';
     protected busy = false;
     protected status: ZeuAIStatus | undefined;
+    /** User-picked model id (persisted via the `zeuide.ai.model` preference). */
+    protected selectedModelId: string | undefined;
     protected activeRequestId: string | undefined;
     protected disposeStream: (() => void) | undefined;
     /** Latest non-blocking secret-exposure warning (dismissible banner). */
@@ -65,6 +71,23 @@ export class AIChatWidget extends ReactWidget {
         this.title.closable = true;
         this.node.tabIndex = 0;
         this.addClass('zeuide-ai-chat-widget');
+        // Restore the user's saved model immediately so the dropdown never
+        // flashes the backend's auto-pick (which can be a different provider).
+        this.selectedModelId = this.preferences.get<string>(PREF_MODEL, '') || undefined;
+        // Model/provider changes made elsewhere (e.g. Model Manager verifying
+        // a custom endpoint) must update this dropdown too, not just the status.
+        const disposePrefs = this.preferences.onPreferenceChanged(change => {
+            if (change.preferenceName === PREF_MODEL) {
+                this.selectedModelId = this.preferences.get<string>(PREF_MODEL, '') || undefined;
+                this.update();
+                void this.refreshStatus();
+            } else if (change.preferenceName === PREF_PROVIDER) {
+                this.selectedModelId = undefined;
+                this.update();
+                void this.refreshStatus();
+            }
+        });
+        this.toDispose.push(Disposable.create(() => disposePrefs.dispose()));
         // Panel-level secret-warning banner (fired by the backend when a
         // cloud-bound payload contained secrets and was sent under 'warn').
         const disposeWarnings = this.client.onSecretWarningEvent(warning => {
@@ -84,6 +107,10 @@ export class AIChatWidget extends ReactWidget {
     protected onActivateRequest(msg: Message): void {
         super.onActivateRequest(msg);
         this.node.focus();
+        // The backend may still have been starting when init() first probed it.
+        // Re-read status when the panel is actually opened so a persisted
+        // provider/model selection is reflected in the dropdown immediately.
+        void this.refreshStatus();
     }
 
     async refreshStatus(): Promise<void> {
@@ -93,6 +120,22 @@ export class AIChatWidget extends ReactWidget {
             this.status = undefined;
         }
         this.update();
+    }
+
+    /** The model to use: user selection, else the backend's (auto-picked) model. */
+    protected currentModel(): string | undefined {
+        return this.selectedModelId ?? this.status?.model;
+    }
+
+    /** Persist a chosen model id; the backend is updated via the preference pipeline. */
+    protected async selectModel(modelId: string): Promise<void> {
+        if (this.busy) {
+            return;
+        }
+        await this.preferences.updateValue(PREF_MODEL, modelId);
+        this.selectedModelId = modelId;
+        this.update();
+        void this.refreshStatus();
     }
 
     protected newRequestId(): string {
@@ -162,6 +205,7 @@ export class AIChatWidget extends ReactWidget {
             await this.aiService.chat(requestId, {
                 task: 'chat',
                 messages,
+                model: this.selectedModelId,
                 temperature: this.configReader.temperature
             });
             // onDone will have fired via the client callback; ensure finalized.
@@ -263,10 +307,32 @@ export class AIChatWidget extends ReactWidget {
                     {dot} {label}
                 </span>
                 <span className='zeuide-ai-header-actions'>
+                    {this.renderModelSelect()}
                     <button className='theia-button secondary' title='Refresh provider status' onClick={() => void this.refreshStatus()}>⟳</button>
                     <button className='theia-button secondary' title='Clear conversation' disabled={this.busy} onClick={() => this.clear()}>Clear</button>
                 </span>
             </div>
+        );
+    }
+
+    /** Model dropdown in the header: listed when the provider reports models. */
+    protected renderModelSelect(): React.ReactNode {
+        const s = this.status;
+        if (!s || !s.availableModels || s.availableModels.length === 0) {
+            return undefined;
+        }
+        const current = this.selectedModelId ?? s.model;
+        return (
+            <select
+                className='zeuide-ai-model-select theia-select'
+                title='Select model'
+                aria-label='Select model'
+                value={current}
+                disabled={this.busy}
+                onChange={e => void this.selectModel(e.target.value)}
+            >
+                {s.availableModels.map(m => <option key={m} value={m}>{m}</option>)}
+            </select>
         );
     }
 

@@ -11,4 +11,5 @@ export {
   enableSharedSecurityPersistence,
   DiskConsentStore,
   DiskWorkspaceTrustStore,
+  DiskAvailabilityStore,
 } from './disk-persistence.js';

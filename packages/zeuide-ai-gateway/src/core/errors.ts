@@ -15,7 +15,11 @@ export class ProviderHttpError extends GatewayError {
   readonly providerId: string;
   readonly body?: string;
   constructor(providerId: string, status: number, body?: string) {
-    super(`provider "${providerId}" responded with HTTP ${status}`);
+    // Include a short, sanitized excerpt of the provider's error body so users
+    // can see e.g. "Authentication required" instead of a bare status code.
+    // Never log request headers here — those may carry API keys.
+    const excerpt = body?.replace(/\s+/g, ' ').trim().slice(0, 200);
+    super(`provider "${providerId}" responded with HTTP ${status}${excerpt ? `: ${excerpt}` : ''}`);
     this.name = 'ProviderHttpError';
     this.providerId = providerId;
     this.status = status;

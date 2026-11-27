@@ -30,6 +30,12 @@ import {
     createLlamaCpp,
     createVLLM,
     createGemini,
+    createGroq,
+    createOpenRouter,
+    createVeniceFromEnv,
+    createOpenCode,
+    createNvidia,
+    createUnified,
     OpenAICompatibleProvider,
     MockProvider,
     EnvSecretStore,
@@ -38,6 +44,7 @@ import {
     isAbortError,
     type LLMProvider,
 } from '@zeuide/ai-gateway';
+import { getCustomModelStore } from '@zeuide/ai-gateway/node';
 import {
     Orchestrator,
     createBuiltinRegistry,
@@ -66,12 +73,17 @@ import {
     ZeuCheckpoint,
     ZeuToolResult,
 } from '../common/agent-protocol';
-import { getSharedSecurity } from '@zeuide/security';
+import { getSharedSecurity, getModelAvailability, hasProviderKey } from '@zeuide/security';
 import { WorkspaceFileSystem } from './workspace-fs';
 import { NodeCommandRunner } from './command-runner';
 import { GatewayChatRunner } from './gateway-chat-runner';
 
 const FALLBACK_MODEL = 'qwen2.5:0.5b';
+
+/** Cloud providers that cannot dispatch without a backend key. */
+const KEY_REQUIRED_PROVIDERS: ReadonlySet<string> = new Set([
+    'gemini', 'groq', 'openrouter', 'venice', 'opencode', 'nvidia'
+]);
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 
 /** A no-op context retriever. Wiring `search_context` to @zeuide/indexer is a
@@ -122,6 +134,12 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
     // --- security: the PROCESS-SHARED fail-closed spine (one consent pool /
     //     audit / policy across ai-chat, agent-mode, ai-tools). ---
     protected readonly security = getSharedSecurity();
+
+    /** Shared with Model Manager and chat: failed models are never auto-picked. */
+    protected readonly availability = getModelAvailability();
+
+    /** Changes when a custom endpoint is added/removed. */
+    protected customSourcesKey = '';
 
     /** Live + recently-finished task sessions (for rollback). */
     protected readonly sessions = new Map<string, TaskSession>();
@@ -215,10 +233,18 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
         }
         this.primaryProvider = p;
         this.gateway = new Gateway({ providers: [p], tasks: {}, defaultTimeoutMs: 120_000 });
+        this.customSourcesKey = this.customSourcesSignature();
+    }
+
+    protected customSourcesSignature(): string {
+        return getCustomModelStore().list()
+            .map(c => `${c.id}:${c.models.join(',')}`)
+            .join('|');
     }
 
     protected ensureProvider(): LLMProvider {
-        if (!this.primaryProvider) {
+        const signature = this.customSourcesSignature();
+        if (!this.primaryProvider || signature !== this.customSourcesKey) {
             this.rebuildGateway();
         }
         return this.primaryProvider!;
@@ -245,6 +271,42 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                     apiKey: secretKeyProvider(this.secrets, 'gemini'),
                     baseURL: baseUrl || DEFAULT_BASES.gemini,
                 });
+            case 'groq':
+                return createGroq({
+                    apiKey: secretKeyProvider(this.secrets, 'groq'),
+                    baseURL: baseUrl || DEFAULT_BASES.groq,
+                });
+            case 'openrouter':
+                return createOpenRouter({
+                    apiKey: secretKeyProvider(this.secrets, 'openrouter'),
+                    baseURL: baseUrl || DEFAULT_BASES.openrouter,
+                });
+            case 'venice':
+                // Official OpenAI-compatible Venice API; key from the backend
+                // secret store or env (browser endpoint forbids programmatic use).
+                return createVeniceFromEnv({
+                    apiKey: secretKeyProvider(this.secrets, 'venice'),
+                    baseURL: baseUrl || DEFAULT_BASES.venice,
+                });
+            case 'opencode':
+                return createOpenCode({
+                    apiKey: secretKeyProvider(this.secrets, 'opencode'),
+                    baseURL: baseUrl || DEFAULT_BASES.opencode,
+                });
+            case 'nvidia':
+                return createNvidia({
+                    apiKey: secretKeyProvider(this.secrets, 'nvidia'),
+                    baseURL: baseUrl || DEFAULT_BASES.nvidia,
+                });
+            case 'unified':
+                return createUnified({
+                    apiKeys: {
+                        opencode: secretKeyProvider(this.secrets, 'opencode'),
+                        nvidia: secretKeyProvider(this.secrets, 'nvidia'),
+                        venice: secretKeyProvider(this.secrets, 'venice'),
+                    },
+                    extraSources: getCustomModelStore().unifiedSources(),
+                });
             default:
                 return createOllama({ baseURL: baseUrl || DEFAULT_BASES.ollama });
         }
@@ -270,17 +332,70 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
             case 'llamacpp': return DEFAULT_BASES.llamacpp;
             case 'vllm': return DEFAULT_BASES.vllm;
             case 'gemini': return DEFAULT_BASES.gemini;
+            case 'groq': return DEFAULT_BASES.groq;
+            case 'openrouter': return DEFAULT_BASES.openrouter;
+            case 'venice': return DEFAULT_BASES.venice;
+            case 'opencode': return DEFAULT_BASES.opencode;
+            case 'nvidia': return DEFAULT_BASES.nvidia;
+            case 'unified': return DEFAULT_BASES.ollama;
             default: return DEFAULT_BASES.ollama;
         }
     }
 
+    /** Model ids that have not failed a real dispatch (and whose cloud source
+     * has a key). Never auto-pick a known-broken model. */
+    protected async usableModelIds(provider: LLMProvider, providerId: string): Promise<string[]> {
+        const listed = this.availability.filterModels(providerId, await provider.listModels());
+        if (providerId !== 'unified') {
+            if (KEY_REQUIRED_PROVIDERS.has(providerId)
+                && !(hasProviderKey(providerId, process.env) || await this.secrets.get(providerId))) {
+                return [];
+            }
+            return listed.map(m => m.id);
+        }
+        const sourceHasKey = new Map<string, boolean>();
+        const out: string[] = [];
+        for (const model of listed) {
+            const slash = model.id.indexOf('/');
+            if (slash > 0) {
+                const source = model.id.slice(0, slash);
+                if (KEY_REQUIRED_PROVIDERS.has(source)) {
+                    if (!sourceHasKey.has(source)) {
+                        sourceHasKey.set(source, Boolean(
+                            hasProviderKey(source, process.env) || await this.secrets.get(source)
+                        ));
+                    }
+                    if (!sourceHasKey.get(source)) {
+                        continue;
+                    }
+                }
+            }
+            out.push(model.id);
+        }
+        return out;
+    }
+
+    protected markModelOutcome(providerId: string, modelId: string, ok: boolean, reason?: string): void {
+        this.availability.markModel({
+            providerId,
+            modelId,
+            ok,
+            ...(ok || !reason ? {} : { reason }),
+        });
+    }
+
     protected async resolveModel(): Promise<string> {
-        if (this.config.model) return this.config.model;
+        let available: string[] = [];
         try {
-            const models = await this.ensureProvider().listModels();
-            if (models.length > 0) return models[0].id;
+            available = await this.usableModelIds(this.ensureProvider(), this.config.provider);
         } catch {
-            /* fall through */
+            /* best-effort listing */
+        }
+        if (this.config.model && (available.length === 0 || available.includes(this.config.model))) {
+            return this.config.model;
+        }
+        if (available.length > 0) {
+            return available[0];
         }
         return FALLBACK_MODEL;
     }
@@ -297,9 +412,8 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
             healthy = h.ok;
             detail = h.detail;
             try {
-                const models = await provider.listModels();
-                availableModels = models.map(m => m.id);
-                if (!this.config.model && availableModels.length > 0) {
+                availableModels = await this.usableModelIds(provider, this.config.provider);
+                if (availableModels.length > 0 && !availableModels.includes(resolvedModel)) {
                     resolvedModel = availableModels[0];
                 }
             } catch { /* best-effort */ }
@@ -402,7 +516,10 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
     async startTask(taskId: string, params: ZeuAgentTaskParams): Promise<ZeuAgentRunResult> {
         const root = this.resolveRoot(params.workspaceRoot);
         const provider = this.ensureProvider();
-        const isOllama = !this.usingMock && (this.config.provider === 'ollama' || provider.id === 'ollama');
+        const isOllama = !this.usingMock && (
+            this.config.provider === 'ollama' || provider.id === 'ollama'
+            || (this.config.provider === 'unified' && (this.config.model || '').startsWith('ollama/'))
+        );
         const runner = new GatewayChatRunner(provider, {
             ollama: isOllama,
             ollamaBaseUrl: this.providerBaseUrl(),
@@ -498,6 +615,7 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                 stepCount: result.steps.length,
                 checkpoints: this.checkpointDtos(session),
             };
+            this.markModelOutcome(this.config.provider, model, true);
             this.client?.onDone(taskId, runResult);
             return runResult;
         } catch (err) {
@@ -512,6 +630,7 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                 return runResult;
             }
             const message = err instanceof Error ? err.message : String(err);
+            this.markModelOutcome(this.config.provider, model, false, message);
             this.logger.error(`[zeuide-agent] task ${taskId} failed: ${message}`);
             this.client?.onError(taskId, message);
             throw new Error(message);

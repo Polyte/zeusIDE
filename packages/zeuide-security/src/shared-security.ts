@@ -32,6 +32,7 @@ import {
   type WorkspaceTrustStore,
 } from './trust/workspace-trust.js';
 import { SecretExposureError } from './errors.js';
+import type { AvailabilityStore } from './availability/model-availability.js';
 
 export type SecretScanPolicy = 'off' | 'warn' | 'block';
 
@@ -50,6 +51,8 @@ export interface SecurityPersistence {
   auditSink: AuditSink;
   /** Optional disk-backed workspace-trust store. */
   trust?: WorkspaceTrustStore;
+  /** Optional disk-backed endpoint/model availability registry. */
+  availability?: AvailabilityStore;
 }
 
 /**

@@ -23,8 +23,16 @@ import {
     createLlamaCpp,
     createVLLM,
     createGemini,
+    createGroq,
+    createOpenRouter,
+    createTrae,
+    createVeniceFromEnv,
+    createOpenCode,
+    createNvidia,
+    createUnified,
     OpenAICompatibleProvider,
     MockProvider,
+    ZeuserviceProvider,
     EnvSecretStore,
     secretKeyProvider,
     DEFAULT_BASES,
@@ -34,8 +42,11 @@ import {
     type TaskKind,
     type TaskConfig
 } from '@zeuide/ai-gateway';
+import { getCustomModelStore } from '@zeuide/ai-gateway/node';
 import {
     getSharedSecurity,
+    getModelAvailability,
+    hasProviderKey,
     EgressDeniedError,
     SecretExposureError,
     type SecretFinding
@@ -57,6 +68,11 @@ import {
  * has not chosen one. Nothing is faked — a request with this model still hits a
  * real provider and will surface a real error if the model is absent. */
 const FALLBACK_MODEL = 'llama3.2';
+
+/** Cloud providers that cannot dispatch without a backend key. */
+const KEY_REQUIRED_PROVIDERS: ReadonlySet<string> = new Set([
+    'gemini', 'groq', 'openrouter', 'venice', 'opencode', 'nvidia'
+]);
 
 @injectable()
 export class ZeuAIServiceImpl implements ZeuAIService {
@@ -81,6 +97,10 @@ export class ZeuAIServiceImpl implements ZeuAIService {
     /** In-flight requests, for cancellation. */
     protected readonly inflight = new Map<string, AbortController>();
 
+    /** Changes when a custom endpoint is added/removed, so status refreshes
+     * rebuild the unified provider and immediately show the new models. */
+    protected customSourcesKey = '';
+
     /** Secrets come from the environment on the backend only. Cloud keys are read
      * as e.g. ZEUIDE_GEMINI / ZEUIDE_OPENROUTER; local providers need none. */
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
@@ -89,6 +109,9 @@ export class ZeuAIServiceImpl implements ZeuAIService {
     //     egress gate / consent pool / audit log / scan policy, shared with
     //     agent-mode and ai-tools so one consent grant covers all three. ---
     protected readonly security = getSharedSecurity();
+
+    /** Shared with Model Manager: models that failed a real ping are removed. */
+    protected readonly availability = getModelAvailability();
 
     setClient(client: ZeuAIClient | undefined): void {
         this.client = client;
@@ -206,10 +229,18 @@ export class ZeuAIServiceImpl implements ZeuAIService {
             tasks,
             defaultTimeoutMs: 120_000
         });
+        this.customSourcesKey = this.customSourcesSignature();
+    }
+
+    protected customSourcesSignature(): string {
+        return getCustomModelStore().list()
+            .map(c => `${c.id}:${c.models.join(',')}`)
+            .join('|');
     }
 
     protected ensureGateway(): Gateway {
-        if (!this.gateway) {
+        const signature = this.customSourcesSignature();
+        if (!this.gateway || signature !== this.customSourcesKey) {
             this.rebuildGateway();
         }
         return this.gateway!;
@@ -237,6 +268,53 @@ export class ZeuAIServiceImpl implements ZeuAIService {
                 return createGemini({
                     apiKey: secretKeyProvider(this.secrets, 'gemini'),
                     baseURL: baseUrl || DEFAULT_BASES.gemini
+                });
+            case 'groq':
+                return createGroq({
+                    apiKey: secretKeyProvider(this.secrets, 'groq'),
+                    baseURL: baseUrl || DEFAULT_BASES.groq
+                });
+            case 'openrouter':
+                return createOpenRouter({
+                    apiKey: secretKeyProvider(this.secrets, 'openrouter'),
+                    baseURL: baseUrl || DEFAULT_BASES.openrouter
+                });
+            case 'zeuservice':
+                // Bridge to the stand-alone tool app; the tool owns its model
+                // and keys, so no key is needed here.
+                return new ZeuserviceProvider({ baseURL: baseUrl || DEFAULT_BASES.zeuservice });
+            case 'trae':
+                // TRAE IDE AI (Aha) endpoints — hosts extracted from the TRAE
+                // build (see @zeuide/ai-gateway TRAE_ENDPOINTS). Key from
+                // backend env (ZEUIDE_TRAE) and a cloud-egress consent.
+                return createTrae({
+                    apiKey: secretKeyProvider(this.secrets, 'trae')
+                });
+            case 'venice':
+                // Official OpenAI-compatible Venice API; key from the backend
+                // secret store or env (browser endpoint forbids programmatic use).
+                return createVeniceFromEnv({
+                    apiKey: secretKeyProvider(this.secrets, 'venice'),
+                    baseURL: baseUrl || DEFAULT_BASES.venice,
+                });
+            case 'opencode':
+                return createOpenCode({
+                    apiKey: secretKeyProvider(this.secrets, 'opencode'),
+                    baseURL: baseUrl || DEFAULT_BASES.opencode,
+                });
+            case 'nvidia':
+                return createNvidia({
+                    apiKey: secretKeyProvider(this.secrets, 'nvidia'),
+                    baseURL: baseUrl || DEFAULT_BASES.nvidia,
+                });
+            case 'unified':
+                return createUnified({
+                    apiKeys: {
+                        opencode: secretKeyProvider(this.secrets, 'opencode'),
+                        nvidia: secretKeyProvider(this.secrets, 'nvidia'),
+                        venice: secretKeyProvider(this.secrets, 'venice'),
+                    },
+                    extraSources: getCustomModelStore().unifiedSources(),
                 });
             default:
                 return createOllama({ baseURL: baseUrl || DEFAULT_BASES.ollama });
@@ -268,9 +346,59 @@ export class ZeuAIServiceImpl implements ZeuAIService {
             case 'llamacpp': return DEFAULT_BASES.llamacpp;
             case 'vllm': return DEFAULT_BASES.vllm;
             case 'gemini': return DEFAULT_BASES.gemini;
+            case 'groq': return DEFAULT_BASES.groq;
+            case 'openrouter': return DEFAULT_BASES.openrouter;
+            case 'zeuservice': return DEFAULT_BASES.zeuservice;
+            case 'venice': return DEFAULT_BASES.venice;
+            case 'opencode': return DEFAULT_BASES.opencode;
+            case 'nvidia': return DEFAULT_BASES.nvidia;
+            case 'unified': return DEFAULT_BASES.ollama;
             case 'ollama':
             default: return DEFAULT_BASES.ollama;
         }
+    }
+
+    /** Model ids that have not failed a real dispatch and whose source has a
+     * key when one is required. Used for status lists and auto-picking, so a
+     * broken model is never silently selected. */
+    protected async usableModelIds(provider: LLMProvider, providerId: string): Promise<string[]> {
+        const listed = this.availability.filterModels(providerId, await provider.listModels());
+        if (providerId !== 'unified') {
+            if (KEY_REQUIRED_PROVIDERS.has(providerId)
+                && !(hasProviderKey(providerId, process.env) || await this.secrets.get(providerId))) {
+                return [];
+            }
+            return listed.map(m => m.id);
+        }
+        const sourceHasKey = new Map<string, boolean>();
+        const out: string[] = [];
+        for (const model of listed) {
+            const slash = model.id.indexOf('/');
+            if (slash > 0) {
+                const source = model.id.slice(0, slash);
+                if (KEY_REQUIRED_PROVIDERS.has(source)) {
+                    if (!sourceHasKey.has(source)) {
+                        sourceHasKey.set(source, Boolean(
+                            hasProviderKey(source, process.env) || await this.secrets.get(source)
+                        ));
+                    }
+                    if (!sourceHasKey.get(source)) {
+                        continue;
+                    }
+                }
+            }
+            out.push(model.id);
+        }
+        return out;
+    }
+
+    protected markModelOutcome(providerId: string, modelId: string, ok: boolean, reason?: string): void {
+        this.availability.markModel({
+            providerId,
+            modelId,
+            ok,
+            ...(ok || !reason ? {} : { reason }),
+        });
     }
 
     async getStatus(): Promise<ZeuAIStatus> {
@@ -287,10 +415,9 @@ export class ZeuAIServiceImpl implements ZeuAIService {
             healthy = h.ok;
             detail = h.detail;
             try {
-                const models = await provider.listModels();
-                availableModels = models.map(m => m.id);
-                // Auto-pick a model when the user didn't choose one.
-                if (!this.config.model && availableModels.length > 0) {
+                availableModels = await this.usableModelIds(provider, this.config.provider);
+                // Never auto-pick a model that is known to be broken.
+                if (availableModels.length > 0 && !availableModels.includes(resolvedModel)) {
                     resolvedModel = availableModels[0];
                 }
             } catch {
@@ -312,22 +439,24 @@ export class ZeuAIServiceImpl implements ZeuAIService {
         };
     }
 
-    /** Resolve the model to send: explicit override > config.model > first listed
-     * model on the provider > FALLBACK_MODEL. */
+    /** Resolve the model to send: explicit override > config.model > first USABLE
+     * model on the provider > FALLBACK_MODEL. A configured model that has failed
+     * a real dispatch is skipped. */
     protected async resolveModel(explicit?: string): Promise<string> {
-        if (explicit) {
+        let available: string[] = [];
+        try {
+            available = await this.usableModelIds(this.primaryProvider!, this.config.provider);
+        } catch {
+            /* listing is best-effort; explicit choices still work */
+        }
+        if (explicit && (available.length === 0 || available.includes(explicit))) {
             return explicit;
         }
-        if (this.config.model) {
+        if (this.config.model && (available.length === 0 || available.includes(this.config.model))) {
             return this.config.model;
         }
-        try {
-            const models = await this.primaryProvider!.listModels();
-            if (models.length > 0) {
-                return models[0].id;
-            }
-        } catch {
-            /* fall through */
+        if (available.length > 0) {
+            return available[0];
         }
         return FALLBACK_MODEL;
     }
@@ -389,6 +518,7 @@ export class ZeuAIServiceImpl implements ZeuAIService {
                 }
             }
             const result: ZeuChatResult = { text, finishReason, usage, model: servedModel ?? model };
+            this.markModelOutcome(this.config.provider, model, true);
             this.client?.onDone(requestId, result);
             return result;
         } catch (err) {
@@ -399,6 +529,7 @@ export class ZeuAIServiceImpl implements ZeuAIService {
                 return result;
             }
             const message = err instanceof Error ? err.message : String(err);
+            this.markModelOutcome(this.config.provider, model, false, message);
             this.logger.error(`[zeuide-ai] chat ${requestId} failed: ${message}`);
             this.client?.onError(requestId, message);
             throw new Error(message);
@@ -472,12 +603,15 @@ export class ZeuAIServiceImpl implements ZeuAIService {
                 { signal: controller.signal, timeoutMs: 8_000 }
             );
             const collected = await collect(stream);
+            this.markModelOutcome(this.config.provider, model, true);
             return this.cleanCompletion(collected.text);
         } catch (err) {
             if (isAbortError(err)) {
                 return '';
             }
-            this.logger.warn(`[zeuide-ai] completion failed: ${err instanceof Error ? err.message : String(err)}`);
+            const message = err instanceof Error ? err.message : String(err);
+            this.markModelOutcome(this.config.provider, model, false, message);
+            this.logger.warn(`[zeuide-ai] completion failed: ${message}`);
             return '';
         } finally {
             clearTimeout(timeout);

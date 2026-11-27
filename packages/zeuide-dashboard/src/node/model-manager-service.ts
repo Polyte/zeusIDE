@@ -26,12 +26,24 @@ import {
     createLlamaCpp,
     createVLLM,
     createGemini,
+    createGroq,
+    createOpenRouter,
+    createVeniceFromEnv,
+    createOpenCode,
+    createNvidia,
+    createUnified,
+    createCustomProvider,
+    customSourceId,
+    normalizeCustomId,
+    collect,
     OpenAICompatibleProvider,
     EnvSecretStore,
     DEFAULT_BASES,
     type LLMProvider,
     type KeyProvider,
+    type CustomModelConfig,
 } from '@zeuide/ai-gateway';
+import { getCustomModelStore } from '@zeuide/ai-gateway/node';
 import {
     ModelManagerService,
     ModelManagerClient,
@@ -41,14 +53,27 @@ import {
     ProviderTestResult,
     ModelEntry,
     ModelDetails,
+    ModelPingResult,
     PullResult,
     PROVIDER_KINDS,
+    CustomModelConfigDto,
+    CustomModelTestResult,
 } from '../common/model-manager-protocol';
+import { getSharedSecurity, getModelAvailability, hasProviderKey } from '@zeuide/security';
 import { OllamaAdmin } from './ollama-admin';
 import { usageTracker } from './usage-tracker';
 
-/** Which providers are "cloud" (key-gated) vs local. */
-const CLOUD_PROVIDERS: ReadonlySet<ProviderKind> = new Set<ProviderKind>(['gemini']);
+/** Which providers are "cloud" (remote/key-gated or signed-header) vs local. */
+const CLOUD_PROVIDERS: ReadonlySet<ProviderKind> = new Set<ProviderKind>([
+    'gemini', 'groq', 'openrouter', 'venice', 'opencode', 'nvidia', 'unified'
+]);
+
+/** Cloud endpoints that are not usable until a backend key is configured.
+ * `unified` is intentionally excluded: it can still serve local Ollama models
+ * even when every cloud source is unauthenticated. */
+const KEY_REQUIRED_PROVIDERS: ReadonlySet<ProviderKind> = new Set<ProviderKind>([
+    'gemini', 'groq', 'openrouter', 'venice', 'opencode', 'nvidia'
+]);
 
 @injectable()
 export class ModelManagerServiceImpl implements ModelManagerService {
@@ -65,6 +90,17 @@ export class ModelManagerServiceImpl implements ModelManagerService {
 
     /** Env-provided keys (e.g. ZEUIDE_GEMINI); read-only. */
     protected readonly secrets = new EnvSecretStore({ prefix: 'ZEUIDE_' });
+
+    /** Same fail-closed egress gate used by chat / agent / tools. A ping is a
+     * real model dispatch, so it must not bypass consent or local-only mode. */
+    protected readonly security = getSharedSecurity();
+
+    /** Shared record of endpoints/models that failed a REAL dispatch. Broken
+     * entries are filtered out of every model list until they work again. */
+    protected readonly availability = getModelAvailability();
+
+    /** Verified user-added endpoints (backend-only, disk-backed). */
+    protected readonly customModels = getCustomModelStore();
 
     /** In-flight pulls, for cancellation. */
     protected readonly inflight = new Map<string, AbortController>();
@@ -98,6 +134,12 @@ export class ModelManagerServiceImpl implements ModelManagerService {
             case 'llamacpp': return DEFAULT_BASES.llamacpp;
             case 'vllm': return DEFAULT_BASES.vllm;
             case 'gemini': return DEFAULT_BASES.gemini;
+            case 'venice': return DEFAULT_BASES.venice;
+            case 'opencode': return DEFAULT_BASES.opencode;
+            case 'nvidia': return DEFAULT_BASES.nvidia;
+            case 'unified': return DEFAULT_BASES.ollama;
+            case 'groq': return DEFAULT_BASES.groq;
+            case 'openrouter': return DEFAULT_BASES.openrouter;
             case 'openai-compatible': return this.config.baseUrl || DEFAULT_BASES.lmstudio;
             case 'ollama':
             default: return DEFAULT_BASES.ollama;
@@ -141,6 +183,29 @@ export class ModelManagerServiceImpl implements ModelManagerService {
                 return createVLLM({ baseURL });
             case 'gemini':
                 return createGemini({ apiKey: this.keyProvider('gemini'), baseURL });
+            case 'groq':
+                return createGroq({ apiKey: this.keyProvider('groq'), baseURL });
+            case 'openrouter':
+                return createOpenRouter({ apiKey: this.keyProvider('openrouter'), baseURL });
+            case 'venice':
+                // Official OpenAI-compatible Venice API; key from the UI or
+                // backend env (the browser endpoint forbids programmatic use).
+                return createVeniceFromEnv({ baseURL, apiKey: this.keyProvider('venice') });
+            case 'opencode':
+                return createOpenCode({ baseURL, apiKey: this.keyProvider('opencode') });
+            case 'nvidia':
+                return createNvidia({ baseURL, apiKey: this.keyProvider('nvidia') });
+            case 'unified':
+                // One catalog over local Ollama + OpenCode + NVIDIA + Venice.
+                // Callers use namespaced ids (e.g. `ollama/qwen2.5:0.5b`).
+                return createUnified({
+                    apiKeys: {
+                        opencode: this.keyProvider('opencode'),
+                        nvidia: this.keyProvider('nvidia'),
+                        venice: this.keyProvider('venice'),
+                    },
+                    extraSources: this.customModels.unifiedSources(),
+                });
             case 'openai-compatible':
                 return new OpenAICompatibleProvider({
                     id: 'openai-compatible',
@@ -156,21 +221,49 @@ export class ModelManagerServiceImpl implements ModelManagerService {
         const results = await Promise.all(
             PROVIDER_KINDS.map(id => this.probe(id))
         );
-        return results;
+        // "Remove non-working endpoints": a provider with a recorded failure
+        // (unreachable, no key, or a failed dispatch) is not offered at all.
+        // Refresh re-probes every kind, so a recovery brings it back.
+        return results.filter(s => this.availability.isProviderUsable(s.id));
+    }
+
+    /** Keys are boolean-only in the frontend, but must include env keys here. */
+    protected async keyConfigured(provider: string): Promise<boolean> {
+        if (this.keys.has(provider) || hasProviderKey(provider, process.env)) {
+            return true;
+        }
+        return Boolean(await this.secrets.get(provider));
+    }
+
+    /** Clear a "no key" marker once a key has actually been supplied. Other
+     * failure reasons are left intact — a key alone does not prove the endpoint
+     * can dispatch a chat. */
+    protected reviveAfterKey(id: ProviderKind): void {
+        const recorded = this.availability.listProviderRecords()
+            .find(r => r.providerId === id);
+        if (recorded?.reason === 'no API key configured') {
+            this.availability.markProvider({ providerId: id, ok: true });
+        }
     }
 
     protected async probe(id: ProviderKind): Promise<ProviderStatus> {
         const tier: 'local' | 'cloud' = CLOUD_PROVIDERS.has(id) ? 'cloud' : 'local';
         const baseUrl = this.baseUrlFor(id);
         const keyName = id === 'openai-compatible' ? 'openai' : id;
+        const hasKey = await this.keyConfigured(keyName);
         const status: ProviderStatus = {
             id,
             tier,
             baseUrl,
             reachable: false,
-            hasKey: this.hasKeySync(keyName),
+            hasKey: KEY_REQUIRED_PROVIDERS.has(id) ? hasKey : (this.hasKeySync(keyName) || hasKey),
             active: id === this.config.provider,
         };
+        if (KEY_REQUIRED_PROVIDERS.has(id) && !hasKey) {
+            status.detail = 'no API key configured';
+            this.availability.markProvider({ providerId: id, ok: false, reason: status.detail });
+            return status;
+        }
         try {
             const provider = this.buildProvider(id, baseUrl);
             const health = await provider.health();
@@ -179,9 +272,13 @@ export class ModelManagerServiceImpl implements ModelManagerService {
             status.modelCount = health.models;
             if (!health.ok) {
                 status.detail = health.detail;
+                this.availability.markProvider({ providerId: id, ok: false, reason: health.detail ?? 'health check failed' });
+            } else {
+                this.reviveAfterKey(id);
             }
         } catch (err) {
             status.detail = err instanceof Error ? err.message : String(err);
+            this.availability.markProvider({ providerId: id, ok: false, reason: status.detail });
         }
         return status;
     }
@@ -190,8 +287,18 @@ export class ModelManagerServiceImpl implements ModelManagerService {
         const kind = (PROVIDER_KINDS as string[]).includes(id) ? (id as ProviderKind) : 'ollama';
         const start = Date.now();
         try {
+            if (KEY_REQUIRED_PROVIDERS.has(kind) && !(await this.keyConfigured(kind))) {
+                const detail = 'no API key configured';
+                this.availability.markProvider({ providerId: kind, ok: false, reason: detail });
+                return { id, ok: false, latencyMs: Date.now() - start, detail };
+            }
             const provider = this.buildProvider(kind, this.baseUrlFor(kind));
             const health = await provider.health();
+            this.availability.markProvider({
+                providerId: kind,
+                ok: health.ok,
+                ...(health.ok ? {} : { reason: health.detail ?? 'health check failed' }),
+            });
             return {
                 id,
                 ok: health.ok,
@@ -200,11 +307,13 @@ export class ModelManagerServiceImpl implements ModelManagerService {
                 detail: health.ok ? undefined : health.detail,
             };
         } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            this.availability.markProvider({ providerId: kind, ok: false, reason: detail });
             return {
                 id,
                 ok: false,
                 latencyMs: Date.now() - start,
-                detail: err instanceof Error ? err.message : String(err),
+                detail,
             };
         }
     }
@@ -224,12 +333,12 @@ export class ModelManagerServiceImpl implements ModelManagerService {
         const kind = this.activeProviderKind(providerId);
         if (kind === 'ollama') {
             // Enriched listing via /api/tags (size + context + capabilities).
-            return this.ollamaAdmin(providerId).listModels();
+            return this.availability.filterModels(kind, await this.ollamaAdmin(providerId).listModels());
         }
         // Other providers: id-only listing via the gateway provider.
         const provider = this.buildProvider(kind, this.baseUrlFor(kind));
         const models = await provider.listModels();
-        return models.map(m => ({ id: m.id }));
+        return this.availability.filterModels(kind, models).map(m => ({ id: m.id }));
     }
 
     async showModel(id: string, providerId?: string): Promise<ModelDetails> {
@@ -250,6 +359,69 @@ export class ModelManagerServiceImpl implements ModelManagerService {
             /* best-effort enrichment */
         }
         return admin.showModel(id, base);
+    }
+
+    /**
+     * Minimal live chat dispatch against one model. This proves the whole path
+     * works (provider construction, backend key, egress consent, network and
+     * streaming), not just that a /models catalog answered.
+     */
+    async pingModel(model: string, providerId?: string): Promise<ModelPingResult> {
+        const kind = this.activeProviderKind(providerId);
+        const baseUrl = this.baseUrlFor(kind);
+        const started = Date.now();
+        const messages = [
+            { role: 'system' as const, content: 'You are a connectivity probe. Reply with exactly PONG and nothing else.' },
+            { role: 'user' as const, content: 'ping' },
+        ];
+        try {
+            // A ping is a real dispatch: apply the same fail-closed gate as chat.
+            this.security.enforceEgress({
+                providerId: kind,
+                baseUrl,
+                outbound: messages.map(m => m.content).join('\n'),
+                task: 'chat',
+                messageCount: messages.length,
+                actor: 'zeuide-model-manager',
+            });
+            const provider = this.buildProvider(kind, baseUrl);
+            const result = await collect(provider.chat({
+                model,
+                messages,
+                temperature: 0,
+                // Some local models emit "thinking" tokens first; 16 can be
+                // exhausted before any visible reply appears.
+                maxTokens: 64,
+            }));
+            const text = result.text.trim();
+            const ok = text.length > 0;
+            const reason = ok ? undefined : 'empty response';
+            this.availability.markModel({ providerId: kind, modelId: model, ok, ...(reason ? { reason } : {}) });
+            if (ok && kind === 'unified') {
+                // A successful namespaced dispatch proves that source works.
+                const source = model.split('/')[0];
+                if (source && source !== 'unified') {
+                    this.availability.markProvider({ providerId: source, ok: true });
+                }
+            }
+            return {
+                model,
+                provider: kind,
+                ok,
+                latencyMs: Date.now() - started,
+                text: text.slice(0, 400) || '(empty response)',
+            };
+        } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            this.availability.markModel({ providerId: kind, modelId: model, ok: false, reason: detail });
+            return {
+                model,
+                provider: kind,
+                ok: false,
+                latencyMs: Date.now() - started,
+                text: detail,
+            };
+        }
     }
 
     async pullModel(requestId: string, model: string, providerId?: string): Promise<PullResult> {
@@ -308,7 +480,147 @@ export class ModelManagerServiceImpl implements ModelManagerService {
             );
         }
         await this.ollamaAdmin(providerId).delete(model);
+        this.availability.markModel({ providerId: kind, modelId: model, ok: true });
         this.logger.info(`[zeuide-model-manager] removed model '${model}'`);
+    }
+
+    // ---------- custom endpoints (user-added, verified before saving) ----------
+
+    async listCustomModels(): Promise<CustomModelConfigDto[]> {
+        return this.customModels.list();
+    }
+
+    protected toCustomConfig(dto: CustomModelConfigDto): CustomModelConfig {
+        return {
+            id: normalizeCustomId(dto.id),
+            label: dto.label || dto.id,
+            baseUrl: dto.baseUrl.trim().replace(/\/+$/, ''),
+            ...(dto.keyEnv ? { keyEnv: dto.keyEnv.trim() } : {}),
+            ...(dto.keyHeader ? { keyHeader: dto.keyHeader.trim() } : {}),
+            models: dto.models.map(m => m.trim()).filter(Boolean),
+        };
+    }
+
+    protected async pingCustomModel(
+        provider: LLMProvider,
+        sourceId: string,
+        baseUrl: string,
+        model: string,
+    ): Promise<boolean> {
+        const messages = [
+            { role: 'system' as const, content: 'You are a connectivity probe. Reply with exactly PONG and nothing else.' },
+            { role: 'user' as const, content: 'ping' },
+        ];
+        this.security.enforceEgress({
+            providerId: sourceId,
+            baseUrl,
+            outbound: messages.map(m => m.content).join('\n'),
+            task: 'chat',
+            messageCount: messages.length,
+            actor: 'zeuide-model-manager',
+        });
+        const result = await collect(provider.chat({
+            model,
+            messages,
+            temperature: 0,
+            maxTokens: 64,
+        }));
+        return result.text.trim().length > 0;
+    }
+
+    /** Test (and optionally save) a user-added OpenAI-compatible endpoint.
+     * Only models that answer a real chat ping are kept. */
+    protected async verifyCustom(
+        dto: CustomModelConfigDto,
+        persist: boolean,
+    ): Promise<CustomModelTestResult> {
+        const started = Date.now();
+        const config = this.toCustomConfig(dto);
+        const sourceId = customSourceId(config);
+        try {
+            if (!config.baseUrl) {
+                throw new Error('Base URL is required (include the /v1 segment).');
+            }
+            if (config.keyEnv) {
+                const key = process.env[config.keyEnv];
+                if (!key) {
+                    throw new Error(`Environment variable '${config.keyEnv}' is not set on the backend.`);
+                }
+            }
+            // The user explicitly initiated this connection from the UI. Grant
+            // consent for THIS source id so a remote endpoint can be tested;
+            // localhost endpoints are always local and need no grant.
+            this.security.grantConsent(sourceId);
+            const provider = createCustomProvider(config);
+            const health = await provider.health();
+            if (!health.ok) {
+                throw new Error(health.detail ?? 'endpoint health check failed');
+            }
+            // `/models` is optional on OpenAI-compatible servers. A user-entered
+            // model id is enough to test and to appear in the dropdown later.
+            const discovered = await provider.listModels().then(ms => ms.map(m => m.id)).catch(() => [] as string[]);
+            const candidates = config.models.length ? config.models : discovered.slice(0, 1);
+            if (candidates.length === 0) {
+                throw new Error('No models were reported and no model id was entered.');
+            }
+            const working: string[] = [];
+            for (const model of candidates) {
+                try {
+                    if (await this.pingCustomModel(provider, sourceId, config.baseUrl, model)) {
+                        working.push(model);
+                    }
+                } catch (err) {
+                    this.logger.warn(`[zeuide-model-manager] custom model '${model}' failed: ${String(err)}`);
+                }
+            }
+            if (working.length === 0) {
+                throw new Error('No entered model answered a real chat ping.');
+            }
+            if (persist) {
+                this.customModels.upsert({ ...config, models: working, verifiedAt: Date.now() });
+                this.availability.markProvider({ providerId: sourceId, ok: true });
+                for (const model of working) {
+                    this.availability.markModel({ providerId: sourceId, modelId: model, ok: true });
+                }
+                this.logger.info(
+                    `[zeuide-model-manager] verified custom endpoint '${config.label}' ` +
+                    `(${sourceId}) with ${working.length} working model(s)`
+                );
+            }
+            return {
+                ok: true,
+                providerId: sourceId,
+                models: working,
+                latencyMs: Date.now() - started,
+            };
+        } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            this.availability.markProvider({ providerId: sourceId, ok: false, reason: detail });
+            return {
+                ok: false,
+                providerId: sourceId,
+                models: [],
+                latencyMs: Date.now() - started,
+                detail,
+            };
+        }
+    }
+
+    async testCustomModel(dto: CustomModelConfigDto): Promise<CustomModelTestResult> {
+        return this.verifyCustom(dto, false);
+    }
+
+    async addCustomModel(dto: CustomModelConfigDto): Promise<CustomModelTestResult> {
+        return this.verifyCustom(dto, true);
+    }
+
+    async removeCustomModel(id: string): Promise<void> {
+        const existing = this.customModels.get(id);
+        this.customModels.remove(id);
+        if (existing) {
+            this.availability.clearProvider(customSourceId(existing));
+        }
+        this.logger.info(`[zeuide-model-manager] removed custom endpoint '${id}'`);
     }
 
     // ---------- keys (write-only from the UI) ----------
@@ -316,9 +628,18 @@ export class ModelManagerServiceImpl implements ModelManagerService {
     async setApiKey(provider: string, key: string): Promise<void> {
         if (key) {
             this.keys.set(provider, key);
+            // AI chat / Agent Mode / AI tools are separate service instances with
+            // their own EnvSecretStore over process.env. Publish the UI-set key
+            // there too so a key entered here actually reaches every consumer.
+            await this.secrets.set(provider, key);
+            // A new key can revive the endpoint and all its models; Refresh will
+            // prove it with a real health ping before showing them again.
+            this.availability.clearProvider(provider);
             this.logger.info(`[zeuide-model-manager] stored API key for '${provider}' (backend-only)`);
         } else {
             this.keys.delete(provider);
+            await this.secrets.delete(provider);
+            this.availability.markProvider({ providerId: provider, ok: false, reason: 'no API key configured' });
             this.logger.info(`[zeuide-model-manager] cleared API key for '${provider}'`);
         }
         // NOTE (keychain TODO): keys are held in this process's memory for the
@@ -331,5 +652,11 @@ export class ModelManagerServiceImpl implements ModelManagerService {
             return true;
         }
         return Boolean(await this.secrets.get(provider));
+    }
+
+    /** Forget recorded failures so hidden endpoints/models can be re-tested. */
+    async resetUnavailable(): Promise<void> {
+        this.availability.clearAll();
+        this.logger.info('[zeuide-model-manager] cleared all recorded endpoint/model failures');
     }
 }
