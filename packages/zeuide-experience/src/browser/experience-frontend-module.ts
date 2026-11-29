@@ -6,9 +6,12 @@ import { AppearancePreferences, AppearanceContribution } from './appearance';
 import { HtmlPreviewWidget, HTML_PREVIEW_ID } from './html-preview-widget';
 import { HTMLPreviewContribution } from './html-preview-contribution';
 import { MarketplaceContribution } from './marketplace-contribution';
+import { VSXExtensionsModel } from '@theia/vsx-registry/lib/browser/vsx-extensions-model';
+import { VSXExtensionsSearchModel } from '@theia/vsx-registry/lib/browser/vsx-extensions-search-model';
+import { MarketplaceExtensionsModel, MarketplaceSearchModel } from './marketplace-extensions-model';
 import '../../src/browser/style/experience.css';
 
-export default new ContainerModule(bind => {
+export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(AppearancePreferences).toSelf().inSingletonScope();
     bind(PreferenceContribution).toService(AppearancePreferences);
     bind(AppearanceContribution).toSelf().inSingletonScope();
@@ -21,7 +24,11 @@ export default new ContainerModule(bind => {
     bindViewContribution(bind, HTMLPreviewContribution);
     bind(FrontendApplicationContribution).toService(HTMLPreviewContribution);
 
+    bind(MarketplaceExtensionsModel).toSelf().inSingletonScope();
+    rebind(VSXExtensionsModel).toService(MarketplaceExtensionsModel);
+    rebind(VSXExtensionsSearchModel).to(MarketplaceSearchModel).inSingletonScope();
     bind(MarketplaceContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(MarketplaceContribution);
     bind(CommandContribution).toService(MarketplaceContribution);
     bind(MenuContribution).toService(MarketplaceContribution);
 });

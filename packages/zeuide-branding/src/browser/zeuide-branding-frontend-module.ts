@@ -5,6 +5,7 @@ import { AboutDialog } from '@theia/core/lib/browser/about-dialog';
 import { ZeuIDEBrandingContribution } from './zeuide-branding-contribution';
 import { ZeuIDEColorContribution } from './zeuide-branding-color-contribution';
 import { ZeuIDEAboutDialog } from './zeuide-about-dialog';
+import '../../src/browser/branding.css';
 
 /**
  * ZeuIDE branding frontend module.

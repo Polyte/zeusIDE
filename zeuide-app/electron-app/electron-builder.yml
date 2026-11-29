@@ -25,6 +25,9 @@ files:
   - lib/**/*
   - src-gen/**/*
   - package.json
+  - product.json
+  - resources/splash.html
+  - resources/icon.png
   - "!**/*.map"
   - "!**/*.ts"
   - "!**/tsconfig*.json"
@@ -135,6 +138,16 @@ mac:
       arch: [x64, arm64]
     - target: zip
       arch: [x64, arm64]
+pkg:
+  artifactName: ${productName}-Installer-${version}-${arch}.${ext}
+  installLocation: /Applications
+  allowAnywhere: false
+  allowCurrentUserHome: false
+  isRelocatable: false
+  mustClose:
+    - dev.zeuide.ZeuIDE
+  welcome: installer-welcome.html
+  conclusion: installer-conclusion.html
 dmg:
   artifactName: ${productName}-${version}-${arch}.${ext}
   contents:

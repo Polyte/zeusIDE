@@ -1,7 +1,7 @@
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { AbstractViewContribution } from '@theia/core/lib/browser/shell/view-contribution';
-import { CommonMenus, FrontendApplication, FrontendApplicationContribution } from '@theia/core/lib/browser';
-import { Command, CommandRegistry, MenuModelRegistry } from '@theia/core/lib/common';
+import { FrontendApplication, FrontendApplicationContribution } from '@theia/core/lib/browser';
+import { Command } from '@theia/core/lib/common';
 import { TaskWatcher } from '@theia/task/lib/common/task-watcher';
 import { ArcadeWidget } from './arcade-widget';
 
@@ -43,15 +43,5 @@ export class ArcadeContribution extends AbstractViewContribution<ArcadeWidget> i
             const widget = this.tryGetWidget();
             if (widget?.isVisible) { widget.close(); }
         }
-    }
-
-    override registerCommands(commands: CommandRegistry): void {
-        super.registerCommands(commands);
-        commands.registerCommand(OpenArcadeCommand, { execute: () => this.openView({ activate: true, reveal: true }) });
-    }
-
-    override registerMenus(menus: MenuModelRegistry): void {
-        super.registerMenus(menus);
-        menus.registerMenuAction(CommonMenus.VIEW_VIEWS, { commandId: OpenArcadeCommand.id, label: 'Arcade: Snake' });
     }
 }

@@ -21,7 +21,8 @@
   },
   "theiaExtensions": [
     {
-      "frontend": "lib/browser/zeuide-branding-frontend-module"
+      "frontend": "lib/browser/zeuide-branding-frontend-module",
+      "electronMain": "lib/electron-main/zeuide-splash-module"
     }
   ]
 }

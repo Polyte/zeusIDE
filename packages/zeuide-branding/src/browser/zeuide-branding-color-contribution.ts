@@ -17,6 +17,7 @@ export class ZeuIDEColorContribution implements ColorContribution {
     protected readonly accentFg: Color = Color.rgba(255, 255, 255);    // #FFFFFF
 
     registerColors(colors: ColorRegistry): void {
+        const black = Color.rgba(0, 0, 0);
         // Branded, namespaced colors other ZeuIDE extensions can reference.
         colors.register(
             {
@@ -37,8 +38,13 @@ export class ZeuIDEColorContribution implements ColorContribution {
             },
             {
                 id: 'statusBar.background',
-                defaults: { dark: this.accentDark, light: this.accentLight, hc: this.accentDark },
-                description: 'ZeuIDE accent applied to the status bar background.'
+                defaults: { dark: black, light: black, hc: black },
+                description: 'Black background for the ZeuIDE status bar.'
+            },
+            {
+                id: 'statusBar.noFolderBackground',
+                defaults: { dark: black, light: black, hc: black },
+                description: 'Black status bar background when no workspace is open.'
             },
             {
                 id: 'statusBar.foreground',

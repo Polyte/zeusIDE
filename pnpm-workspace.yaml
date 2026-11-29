@@ -1,0 +1,3 @@
+packages:
+  - zeuide-app/*
+  - packages/*

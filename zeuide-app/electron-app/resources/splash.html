@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+    <title>Launching ZeuIDE</title>
+    <style>
+        html, body { width: 100%; height: 100%; margin: 0; }
+        body {
+            display: grid;
+            place-items: center;
+            overflow: hidden;
+            background: transparent;
+        }
+
+        .emblem {
+            position: absolute;
+            width: min(31vmin, 340px);
+            aspect-ratio: 1;
+            pointer-events: none;
+        }
+
+        .emblem img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .glitch-band {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            animation: glitch 1.65s steps(1, end) infinite;
+        }
+
+        .glitch-cyan {
+            --shift: 19px;
+            filter: sepia(1) saturate(5) hue-rotate(130deg) drop-shadow(-5px 0 #20d9eb);
+        }
+
+        .glitch-magenta {
+            --shift: -16px;
+            filter: sepia(1) saturate(5) hue-rotate(265deg) drop-shadow(5px 0 #f14cb7);
+            animation-delay: -80ms;
+        }
+
+        .glitch-tear {
+            --shift: 12px;
+            filter: contrast(1.5);
+            animation-delay: -240ms;
+        }
+
+        @keyframes glitch {
+            0%, 32%, 76%, 100% { opacity: 0; }
+            9% { opacity: 0.9; clip-path: inset(19% 0 70%); transform: translateX(var(--shift)); }
+            16% { opacity: 0.95; clip-path: inset(40% 0 44%); transform: translateX(calc(var(--shift) * -1)); }
+            24% { opacity: 0.85; clip-path: inset(64% 0 22%); transform: translateX(calc(var(--shift) * 0.8)); }
+            52% { opacity: 0.95; clip-path: inset(31% 0 54%); transform: translateX(calc(var(--shift) * -0.85)); }
+            60% { opacity: 0.9; clip-path: inset(53% 0 34%); transform: translateX(var(--shift)); }
+            68% { opacity: 0.85; clip-path: inset(72% 0 18%); transform: translateX(calc(var(--shift) * -1)); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .emblem .glitch-band { display: none; animation: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="emblem">
+        <img src="./icon.png" alt="ZEUS stag emblem">
+        <img class="glitch-band glitch-cyan" src="./icon.png" alt="" aria-hidden="true">
+        <img class="glitch-band glitch-magenta" src="./icon.png" alt="" aria-hidden="true">
+        <img class="glitch-band glitch-tear" src="./icon.png" alt="" aria-hidden="true">
+    </div>
+</body>
+</html>

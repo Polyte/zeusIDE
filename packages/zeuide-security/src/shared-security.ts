@@ -77,6 +77,8 @@ export interface EnforceEgressArgs {
   providerId: string;
   /** Provider base URL (used to classify custom/openai-compatible endpoints). */
   baseUrl?: string;
+  /** Workspace root used to scope provider consent. */
+  workspace?: string;
   /** The assembled outbound text (messages joined, or embeddings input joined). */
   outbound: string;
   /** Logical task label for the audit trail (e.g. `'chat'`, `'agent'`, `'embeddings'`). */
@@ -144,13 +146,14 @@ export class SharedSecurity {
    * outcome when the call is allowed so the caller can log in its own voice.
    */
   enforceEgress(args: EnforceEgressArgs): EnforceEgressResult {
-    const { providerId, baseUrl, outbound, task, messageCount } = args;
+    const { providerId, baseUrl, workspace, outbound, task, messageCount } = args;
     const actor = args.actor ?? 'zeuide';
     const isLocal = isLocalProvider(providerId, baseUrl);
 
     // 1) Egress gate (throws for cloud+no-consent or local-only).
     this.egress.requireEgressAllowed(providerId, isLocal, {
       task,
+      ...(workspace === undefined ? {} : { workspace }),
       messageCount,
       byteLength: Buffer.byteLength(outbound, 'utf8'),
     });

@@ -29,7 +29,7 @@ export const zeuAgentPreferenceSchema: PreferenceSchema = {
     properties: {
         [PREF_DEFAULT_MODE]: {
             type: 'string',
-            enum: ['ask', 'edit', 'agent'],
+            enum: ['ask', 'plan', 'edit', 'agent'],
             default: 'agent',
             description: 'Default execution mode for new agent tasks. '
                 + 'Ask = no tools run; Edit = writes/deletes need approval, commands denied; '

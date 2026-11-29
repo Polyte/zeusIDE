@@ -36,6 +36,8 @@ import {
     createOpenCode,
     createNvidia,
     createUnified,
+    UnifiedProvider,
+    OllamaProvider,
     OpenAICompatibleProvider,
     MockProvider,
     EnvSecretStore,
@@ -58,7 +60,6 @@ import {
     type OrchestratorEvent,
     type PlanStep,
     type Mode,
-    type FileSystem,
 } from '@zeuide/agents-core';
 import {
     ZeuAgentService,
@@ -73,8 +74,8 @@ import {
     ZeuCheckpoint,
     ZeuToolResult,
 } from '../common/agent-protocol';
-import { getSharedSecurity, getModelAvailability, hasProviderKey } from '@zeuide/security';
-import { WorkspaceFileSystem } from './workspace-fs';
+import { EgressDeniedError, getSharedSecurity, getModelAvailability, hasProviderKey } from '@zeuide/security';
+import { MAX_REVIEW_BYTES, WorkspaceFileSystem } from './workspace-fs';
 import { NodeCommandRunner } from './command-runner';
 import { GatewayChatRunner } from './gateway-chat-runner';
 
@@ -100,7 +101,7 @@ class NoopContextRetriever implements ContextRetriever {
 interface TaskSession {
     taskId: string;
     orch: Orchestrator;
-    fs: FileSystem;
+    fs: WorkspaceFileSystem;
     controller: AbortController;
     /** Most recent tool-call args, used to enrich approval diffs. */
     lastToolArgs: Record<string, unknown> | undefined;
@@ -147,6 +148,7 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
     protected readonly pendingApprovals = new Map<string, {
         resolve: (approved: boolean) => void;
         timer: ReturnType<typeof setTimeout>;
+        validate?: () => Promise<boolean>;
     }>();
 
     protected approvalSeq = 0;
@@ -188,11 +190,6 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
         );
     }
 
-    /** Provider id as the egress gate sees it ('mock' is local when falling back). */
-    protected activeProviderId(): string {
-        return this.usingMock ? 'mock' : (this.primaryProvider?.id || this.config.provider);
-    }
-
     /**
      * Fail-closed security pre-flight for an outbound model call. Mirrors
      * `zeu-ai-service.enforceEgress`: the egress gate throws `EgressDeniedError`
@@ -200,13 +197,18 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
      * the secret scanner blocks/warns per policy on cloud calls. Invoked by the
      * `GatewayChatRunner` immediately before any socket is opened.
      */
-    protected enforceEgress(messages: ReadonlyArray<{ content: string }>, task: string): void {
-        const providerId = this.activeProviderId();
+    protected enforceEgress(
+        messages: ReadonlyArray<{ content: string }>,
+        providerId: string,
+        workspace: string,
+        baseUrl?: string,
+    ): void {
         const res = this.security.enforceEgress({
             providerId,
-            baseUrl: this.providerBaseUrl(),
+            baseUrl,
+            workspace,
             outbound: messages.map(m => m.content).join('\n'),
-            task,
+            task: 'agent',
             messageCount: messages.length,
             actor: 'agent-mode',
         });
@@ -384,15 +386,15 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
         });
     }
 
-    protected async resolveModel(): Promise<string> {
+    protected async resolveModel(provider: LLMProvider, config: ZeuAgentConfig): Promise<string> {
         let available: string[] = [];
         try {
-            available = await this.usableModelIds(this.ensureProvider(), this.config.provider);
+            available = await this.usableModelIds(provider, config.provider);
         } catch {
             /* best-effort listing */
         }
-        if (this.config.model && (available.length === 0 || available.includes(this.config.model))) {
-            return this.config.model;
+        if (config.model && (available.length === 0 || available.includes(config.model))) {
+            return config.model;
         }
         if (available.length > 0) {
             return available[0];
@@ -441,13 +443,17 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
 
     protected makeApprover(session: TaskSession): Approver {
         return {
-            requestApproval: (action: PendingAction): Promise<boolean> => {
-                const dto = this.enrichAction(action, session);
+            requestApproval: async (action: PendingAction): Promise<boolean> => {
                 const actionId = `appr-${Date.now()}-${this.approvalSeq++}`;
-                if (!this.client) {
+                const client = this.client;
+                if (!client) {
                     // No UI attached: default-deny (never auto-execute).
                     this.logger.warn('[zeuide-agent] no client for approval; default-deny');
                     return Promise.resolve(false);
+                }
+                const { dto, validate } = await this.enrichAction(action, session);
+                if (session.controller.signal.aborted || this.client !== client) {
+                    return false;
                 }
                 return new Promise<boolean>(resolve => {
                     const timer = setTimeout(() => {
@@ -456,8 +462,8 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                             resolve(false);
                         }
                     }, APPROVAL_TIMEOUT_MS);
-                    this.pendingApprovals.set(actionId, { resolve, timer });
-                    this.client!.onApprovalRequest(session.taskId, actionId, dto);
+                    this.pendingApprovals.set(actionId, { resolve, timer, validate });
+                    client.onApprovalRequest(session.taskId, actionId, dto);
                 });
             },
         };
@@ -468,13 +474,23 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
         if (p) {
             this.pendingApprovals.delete(actionId);
             clearTimeout(p.timer);
+            if (approved && p.validate) {
+                const unchanged = await p.validate().catch(() => false);
+                if (!unchanged) {
+                    p.resolve(false);
+                    throw new Error('The file changed after the preview was generated. Run the step again to review the updated diff.');
+                }
+            }
             p.resolve(approved);
         }
     }
 
     /** Add a file diff (write/delete) or command string to the approval DTO so
      * the UI can show exactly what will happen before the user decides. */
-    protected enrichAction(action: PendingAction, session: TaskSession): ZeuPendingAction {
+    protected async enrichAction(action: PendingAction, session: TaskSession): Promise<{
+        dto: ZeuPendingAction;
+        validate?: () => Promise<boolean>;
+    }> {
         const dto: ZeuPendingAction = {
             tool: action.tool,
             summary: action.summary,
@@ -482,20 +498,33 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
             details: action.details,
         };
         const args = session.lastToolArgs ?? {};
-        if (action.kind === 'write') {
+        if (action.kind === 'write' || action.kind === 'delete') {
             const path = String((action.details?.['path'] ?? args['path']) ?? '');
             dto.path = path;
-            dto.after = typeof args['content'] === 'string' ? (args['content'] as string) : '';
-            // `before` filled asynchronously below would delay the prompt; we
-            // keep it best-effort/synchronous-friendly via the recorded existed
-            // flag and leave the read to the diff renderer when available.
-            dto.before = '';
-        } else if (action.kind === 'delete') {
-            dto.path = String((action.details?.['path'] ?? args['path']) ?? '');
+            const after = action.kind === 'delete' ? '' : args['content'];
+            try {
+                if (typeof after !== 'string' || Buffer.byteLength(after) > MAX_REVIEW_BYTES || after.includes('\0')) {
+                    throw new Error('The proposed contents are unavailable as a text preview.');
+                }
+                const original = await session.fs.readForReview(path);
+                dto.before = original?.text ?? '';
+                dto.after = after;
+                return {
+                    dto,
+                    validate: async () => {
+                        const current = await session.fs.readForReview(path);
+                        return !session.controller.signal.aborted
+                            && current?.resolved === original?.resolved
+                            && current?.text === original?.text;
+                    },
+                };
+            } catch (error) {
+                dto.previewError = error instanceof Error ? error.message : String(error);
+            }
         } else if (action.kind === 'command') {
             dto.command = String((action.details?.['command'] ?? args['command']) ?? '');
         }
-        return dto;
+        return { dto };
     }
 
     // --- task execution ---
@@ -515,21 +544,38 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
 
     async startTask(taskId: string, params: ZeuAgentTaskParams): Promise<ZeuAgentRunResult> {
         const root = this.resolveRoot(params.workspaceRoot);
-        const provider = this.ensureProvider();
-        const isOllama = !this.usingMock && (
-            this.config.provider === 'ollama' || provider.id === 'ollama'
-            || (this.config.provider === 'unified' && (this.config.model || '').startsWith('ollama/'))
-        );
+        const workspace = FileUri.create(root).toString();
+        const catalog = this.ensureProvider();
+        const config = this.config;
+        const configuredBaseUrl = this.providerBaseUrl();
+        const modelId = await this.resolveModel(catalog, config);
+        const route = catalog instanceof UnifiedProvider ? catalog.resolveModel(modelId) : undefined;
+        const provider = route?.source.provider ?? catalog;
+        const providerId = route?.source.id ?? provider.id;
+        const model = route?.model ?? modelId;
+        const ollamaBaseUrl = provider instanceof OllamaProvider ? provider.baseURL : undefined;
+        const egressBaseUrl = route ? ollamaBaseUrl : configuredBaseUrl;
+        let consentRequested = false;
         const runner = new GatewayChatRunner(provider, {
-            ollama: isOllama,
-            ollamaBaseUrl: this.providerBaseUrl(),
+            ollama: Boolean(ollamaBaseUrl),
+            ollamaBaseUrl,
+            onTextOnlyModel: model => this.client?.onEvent(taskId, { type: 'text-only-model', model }),
             // Fail-closed egress gate + secret scan before any model dispatch.
-            egressGuard: req => this.enforceEgress(req.messages, 'agent'),
+            egressGuard: req => {
+                try {
+                    this.enforceEgress(req.messages, providerId, workspace, egressBaseUrl);
+                } catch (error) {
+                    if (error instanceof EgressDeniedError && error.reason === 'no-consent' && !consentRequested) {
+                        consentRequested = true;
+                        this.client?.onEvent(taskId, { type: 'cloud-consent-required', providerId, workspace });
+                    }
+                    throw error;
+                }
+            },
         });
         const fs = new WorkspaceFileSystem(root);
         const commands = new NodeCommandRunner(root);
         const controller = new AbortController();
-        const model = await this.resolveModel();
 
         const registry = createBuiltinRegistry();
         const session: TaskSession = {
@@ -568,10 +614,29 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
             }
         });
 
-        const mode = params.mode as Mode;
         const agent = getAgent(params.agentId) ?? developerAgent;
 
         try {
+            if (params.mode === 'plan') {
+                try {
+                    const plan = await createPlan(runner, params.prompt, { model, signal: controller.signal });
+                    if (!plan.steps.length) {
+                        throw new Error('The model did not return a usable plan. Try a more specific task or a different model.');
+                    }
+                    const result: ZeuAgentRunResult = {
+                        stopReason: 'planned',
+                        usage: {},
+                        stepCount: plan.steps.length,
+                        checkpoints: [],
+                        reviewPlan: plan.steps.map(step => [step.title, step.detail].filter(Boolean).join(' — ').replace(/\s+/g, ' ')),
+                    };
+                    this.client?.onDone(taskId, result);
+                    return result;
+                } finally {
+                    this.sessions.delete(taskId);
+                }
+            }
+            const mode: Mode = params.mode;
             // Real planning (model → JSON steps). We execute the planner's steps
             // only when it produces a genuine MULTI-step plan; otherwise we run
             // the ORIGINAL prompt as a single focused step. Rationale: the LLM
@@ -580,8 +645,9 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
             // answer in prose instead of tool-calling. Running the user's exact
             // prompt preserves intent and keeps tool-calling reliable. Capable
             // models that emit a real multi-step plan still get it.
-            let steps: PlanStep[] = [{ title: params.prompt }];
-            if (mode !== 'ask') {
+            const approvedSteps = mode === 'agent' ? params.approvedSteps?.map(title => title.trim()).filter(Boolean) : undefined;
+            let steps: PlanStep[] = approvedSteps?.length ? approvedSteps.map(title => ({ title })) : [{ title: params.prompt }];
+            if (mode !== 'ask' && !approvedSteps?.length) {
                 try {
                     const plan = await createPlan(runner, params.prompt, {
                         model,
@@ -632,7 +698,7 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                 stepCount: result.steps.length,
                 checkpoints: this.checkpointDtos(session),
             };
-            this.markModelOutcome(this.config.provider, model, true);
+            this.markModelOutcome(config.provider, modelId, true);
             this.client?.onDone(taskId, runResult);
             return runResult;
         } catch (err) {
@@ -647,7 +713,9 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
                 return runResult;
             }
             const message = err instanceof Error ? err.message : String(err);
-            this.markModelOutcome(this.config.provider, model, false, message);
+            if (!(err instanceof EgressDeniedError)) {
+                this.markModelOutcome(config.provider, modelId, false, message);
+            }
             this.logger.error(`[zeuide-agent] task ${taskId} failed: ${message}`);
             this.client?.onError(taskId, message);
             throw new Error(message);

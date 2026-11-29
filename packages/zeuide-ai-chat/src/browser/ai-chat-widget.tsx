@@ -68,7 +68,7 @@ export class AIChatWidget extends ReactWidget {
         this.title.label = 'AI Chat';
         this.title.caption = 'ZeuIDE AI Chat';
         this.title.iconClass = 'codicon codicon-hubot';
-        this.title.closable = true;
+        this.title.closable = false;
         this.node.tabIndex = 0;
         this.addClass('zeuide-ai-chat-widget');
         // Restore the user's saved model immediately so the dropdown never

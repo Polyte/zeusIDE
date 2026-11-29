@@ -80,7 +80,7 @@ export async function* ollamaEventsToChunks(
 
 export class OllamaProvider implements LLMProvider {
   readonly id: string;
-  private readonly baseURL: string;
+  readonly baseURL: string;
   private readonly ctx: HttpContext;
 
   constructor(cfg: OllamaConfig = {}) {

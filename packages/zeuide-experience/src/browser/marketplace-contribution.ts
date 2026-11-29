@@ -1,8 +1,11 @@
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry, MenuContribution, MenuModelRegistry } from '@theia/core/lib/common';
 import { MAIN_MENU_BAR } from '@theia/core/lib/common/menu/menu-types';
+import { FrontendApplicationContribution, WidgetManager } from '@theia/core/lib/browser';
 import { VSXExtensionsContribution } from '@theia/vsx-registry/lib/browser/vsx-extensions-contribution';
 import { VSXExtensionsSearchModel } from '@theia/vsx-registry/lib/browser/vsx-extensions-search-model';
+import { VSXExtensionsViewContainer } from '@theia/vsx-registry/lib/browser/vsx-extensions-view-container';
+import { MarketplaceExtensionsModel } from './marketplace-extensions-model';
 
 const OPEN_MARKETPLACE: Command = { id: 'zeuide.marketplace.open', label: 'All Marketplace Items' };
 const BROWSE_EXTENSIONS: Command = { id: 'zeuide.marketplace.extensions', label: 'VS Code Extensions' };
@@ -12,9 +15,20 @@ const BROWSE_PLUGINS: Command = { id: 'zeuide.marketplace.plugins', label: 'Agen
 const MARKETPLACE_MENU = [...MAIN_MENU_BAR, '8_marketplace'];
 
 @injectable()
-export class MarketplaceContribution implements CommandContribution, MenuContribution {
+export class MarketplaceContribution implements CommandContribution, MenuContribution, FrontendApplicationContribution {
     @inject(VSXExtensionsContribution) protected readonly extensionView: VSXExtensionsContribution;
     @inject(VSXExtensionsSearchModel) protected readonly search: VSXExtensionsSearchModel;
+    @inject(WidgetManager) protected readonly widgets: WidgetManager;
+    @inject(MarketplaceExtensionsModel) protected readonly extensions: MarketplaceExtensionsModel;
+
+    onStart(): void {
+        this.widgets.onDidCreateWidget(({ widget }) => {
+            if (widget instanceof VSXExtensionsViewContainer) {
+                widget.onDidChangeVisibility(visible => this.extensions.setCatalogVisible(visible));
+                this.extensions.setCatalogVisible(widget.isVisible);
+            }
+        });
+    }
 
     registerCommands(commands: CommandRegistry): void {
         commands.registerCommand(OPEN_MARKETPLACE, { execute: () => this.open('') });

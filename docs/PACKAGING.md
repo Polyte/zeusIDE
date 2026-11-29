@@ -31,17 +31,17 @@ Cross-OS desktop packaging for the Electron app
 
 ## Icons
 
-The ZeuIDE mark (a white Zeus lightning bolt on a violet gradient tile, brand
-accent `#7C5CF6`→`#5B3CC4`) is rendered deterministically in pure Node:
+The icon generator frames the ZEUS stag emblem on a transparent square for the
+workbench, splash screen, and desktop launcher.
 
 ```bash
 yarn icons            # regenerate all icon binaries
 node scripts/gen-icons.mjs --verify
 ```
 
-The canonical source lives in `packages/zeuide-branding/assets/`
-(`icon.svg` vector + rendered `icon.png`/`icon.ico`/`icon.icns`); the electron
-app's `resources/` copies are what electron-builder consumes.
+The source image is `packages/zeuide-branding/assets/zeus-emblem.png`.
+The generator writes the display and packaging icons to the branding assets
+and Electron resources directories.
 
 ## Build locally (Linux)
 
@@ -57,6 +57,13 @@ yarn dist:linux                    # -> zeuide-app/electron-app/dist/*.AppImage,
 
 `package:dir` assembles the unpacked app (`dist/linux-unpacked/`) without
 building installers — a fast smoke test of the config.
+
+## Build the guided macOS installer
+
+Run `yarn package:pre` followed by `yarn dist:mac:installer` on the Mac
+architecture you want to package. The `.pkg` in
+`zeuide-app/electron-app/dist/` opens in macOS Installer and installs ZeuIDE
+into `/Applications`.
 
 ## How the monorepo wrinkles are handled
 

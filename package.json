@@ -25,6 +25,10 @@
     "package:dir": "yarn --cwd zeuide-app/electron-app package:dir",
     "dist:linux": "yarn --cwd zeuide-app/electron-app dist:linux",
     "dist:win": "yarn --cwd zeuide-app/electron-app dist:win",
-    "dist:mac": "yarn --cwd zeuide-app/electron-app dist:mac"
+    "dist:mac": "yarn --cwd zeuide-app/electron-app dist:mac",
+    "dist:mac:installer": "yarn --cwd zeuide-app/electron-app dist:mac:installer"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0"
   }
 }

@@ -39,7 +39,7 @@ export class UnifiedProvider implements LLMProvider {
   }
 
   /** Resolve a namespaced model id to its source and bare model id. */
-  private resolve(model: string): { source: UnifiedSource; model: string } {
+  resolveModel(model: string): { source: UnifiedSource; model: string } {
     const slash = model.indexOf('/');
     if (slash > 0) {
       const prefix = model.slice(0, slash);
@@ -69,14 +69,14 @@ export class UnifiedProvider implements LLMProvider {
   }
 
   async *chat(req: ChatRequest, opts?: ChatOptions): AsyncIterable<ChatChunk> {
-    const { source, model } = this.resolve(req.model);
+    const { source, model } = this.resolveModel(req.model);
     for await (const chunk of source.provider.chat({ ...req, model }, opts)) {
       yield chunk.model ? { ...chunk, model: `${source.id}/${chunk.model}` } : chunk;
     }
   }
 
   async embed(req: EmbedRequest, opts?: ChatOptions): Promise<EmbedResponse> {
-    const { source, model } = this.resolve(req.model);
+    const { source, model } = this.resolveModel(req.model);
     return source.provider.embed?.({ ...req, model }, opts) ??
       Promise.reject(new GatewayError(`provider "${source.id}" does not support embeddings`));
   }

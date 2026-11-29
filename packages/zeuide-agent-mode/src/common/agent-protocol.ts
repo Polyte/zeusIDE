@@ -15,8 +15,8 @@ export const ZEU_AGENT_SERVICE_PATH = '/services/zeuide-agent-mode';
 export const ZeuAgentService = Symbol('ZeuAgentService');
 export const ZeuAgentClient = Symbol('ZeuAgentClient');
 
-/** Execution modes, mirrored from agents-core `Mode` as a plain union. */
-export type ZeuAgentMode = 'ask' | 'edit' | 'agent';
+/** Execution modes and the read-only planning workflow. */
+export type ZeuAgentMode = 'ask' | 'plan' | 'edit' | 'agent';
 
 /** One of the 8 built-in specialized agents. */
 export interface ZeuAgentInfo {
@@ -53,6 +53,8 @@ export interface ZeuAgentTaskParams {
     /** When true, the orchestrator may route each plan step to a different
      * specialized agent (multi-agent team run) instead of forcing a single agent. */
     multiAgent?: boolean;
+    /** User-reviewed plan steps to execute directly in Agent mode. */
+    approvedSteps?: string[];
 }
 
 /** Token/step usage surfaced in the UI. */
@@ -75,6 +77,8 @@ export interface ZeuPendingAction {
     before?: string;
     /** For write: proposed new contents. */
     after?: string;
+    /** Why a complete text diff could not be generated. */
+    previewError?: string;
     /** For command: the command string. */
     command?: string;
 }
@@ -114,6 +118,8 @@ export type ZeuAgentEvent =
     | { type: 'step-finished'; stepIndex: number; title: string; usage: ZeuAgentUsage }
     | { type: 'retry'; stepIndex: number; attempt: number; error: string }
     | { type: 'error'; stepIndex?: number; error: string }
+    | { type: 'cloud-consent-required'; providerId: string; workspace: string }
+    | { type: 'text-only-model'; model: string }
     | { type: 'budget-exceeded'; reason: string }
     | { type: 'cancelled'; reason: string }
     | { type: 'done'; usage: ZeuAgentUsage };
@@ -124,6 +130,8 @@ export interface ZeuAgentRunResult {
     usage: ZeuAgentUsage;
     stepCount: number;
     checkpoints: ZeuCheckpoint[];
+    /** Human-readable steps returned by Plan mode for review. */
+    reviewPlan?: string[];
 }
 
 /** Provider/model health, surfaced in the panel header. */

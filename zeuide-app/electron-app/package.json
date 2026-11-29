@@ -79,6 +79,13 @@
         "electron": {
           "windowOptions": {
             "transparent": false
+          },
+          "showWindowEarly": false,
+          "splashScreenOptions": {
+            "content": "resources/splash.html",
+            "width": 840,
+            "height": 540,
+            "minDuration": 5000
           }
         }
       }
@@ -132,6 +139,7 @@
     "dist:linux": "electron-builder --linux --config electron-builder.yml",
     "dist:win": "electron-builder --win --config electron-builder.yml",
     "dist:mac": "electron-builder --mac --config electron-builder.yml",
+    "dist:mac:installer": "electron-builder --mac pkg --config electron-builder.yml",
     "dist": "electron-builder --linux --win --mac --config electron-builder.yml"
   }
 }

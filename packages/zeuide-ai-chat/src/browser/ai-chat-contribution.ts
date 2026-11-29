@@ -6,8 +6,9 @@
 
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { AbstractViewContribution } from '@theia/core/lib/browser/shell/view-contribution';
-import { Command, CommandRegistry, MenuModelRegistry } from '@theia/core/lib/common';
-import { CommonMenus, QuickInputService } from '@theia/core/lib/browser';
+import { SidePanelItemVisibility } from '@theia/core/lib/browser/shell/side-panel-item-visibility';
+import { Command, CommandRegistry } from '@theia/core/lib/common';
+import { ConfirmDialog, QuickInputService } from '@theia/core/lib/browser';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FrontendApplicationContribution, FrontendApplication } from '@theia/core/lib/browser';
@@ -56,6 +57,9 @@ export class AIChatViewContribution
     @inject(EditorManager)
     protected readonly editorManager: EditorManager;
 
+    @inject(SidePanelItemVisibility)
+    protected readonly sidePanelVisibility: SidePanelItemVisibility;
+
     constructor() {
         super({
             widgetId: AI_CHAT_WIDGET_ID,
@@ -66,32 +70,41 @@ export class AIChatViewContribution
         });
     }
 
-    async onStart(_app: FrontendApplication): Promise<void> {
-        // Leave the panel closed by default; the user opens it on demand.
+    async onDidInitializeLayout(app: FrontendApplication): Promise<void> {
+        const widget = await this.widget;
+        if (app.shell.getAreaFor(widget) !== 'right') {
+            await app.shell.addWidget(widget, this.defaultViewOptions);
+        }
+        await this.sidePanelVisibility.ready;
+        this.sidePanelVisibility.setHidden(this.viewId, false);
     }
 
     override registerCommands(commands: CommandRegistry): void {
         super.registerCommands(commands);
-        commands.registerCommand(OpenAIChatCommand, {
-            execute: () => this.openView({ activate: true, reveal: true })
-        });
-        commands.registerCommand(GrantConsentCommand, { execute: () => this.grantConsent() });
+        commands.registerCommand(GrantConsentCommand, { execute: (providerId?: string, workspace?: string) => this.grantConsent(providerId, workspace) });
         commands.registerCommand(RevokeConsentCommand, { execute: () => this.revokeConsent() });
         commands.registerCommand(ShowSecurityStatusCommand, { execute: () => this.showStatus() });
         commands.registerCommand(CheckSecretsCommand, { execute: () => this.checkSecrets() });
     }
 
     /** Prompt for a cloud provider id and record the user's egress consent. */
-    protected async grantConsent(): Promise<void> {
-        const providerId = await this.quickInput.input({
+    protected async grantConsent(provider?: string, workspace?: string): Promise<void> {
+        const providerId = (provider ?? await this.quickInput.input({
             prompt: 'Cloud provider to allow (e.g. gemini, openrouter, groq, github, hf). This is your explicit permission to send data to it.',
             placeHolder: 'provider id'
-        });
+        }))?.trim();
         if (!providerId) {
             return;
         }
-        await this.aiService.grantConsent(providerId.trim());
-        this.messages.info(`Cloud egress consent granted for "${providerId.trim()}". It can now be used (unless local-only mode is on).`);
+        if (provider && !await new ConfirmDialog({
+            title: 'Allow cloud model access?',
+            msg: `Allow “${providerId}” to receive prompts and workspace context for ${workspace ?? 'all workspaces'}?`,
+            ok: 'Allow',
+        }).open()) {
+            return;
+        }
+        await this.aiService.grantConsent(providerId, workspace);
+        this.messages.info(`Consent recorded for “${providerId}”. Run the task again when ready.`);
     }
 
     protected async revokeConsent(): Promise<void> {
@@ -103,14 +116,15 @@ export class AIChatViewContribution
         const pick = await this.quickInput.showQuickPick(
             status.consents.map(c => ({
                 label: c.providerId,
-                description: c.workspace ? `workspace: ${c.workspace}` : 'global'
+                description: c.workspace ? `workspace: ${c.workspace}` : 'global',
+                workspace: c.workspace,
             })),
             { placeholder: 'Revoke consent for which provider?' }
         );
         if (!pick) {
             return;
         }
-        await this.aiService.revokeConsent(pick.label);
+        await this.aiService.revokeConsent(pick.label, pick.workspace);
         this.messages.info(`Cloud egress consent revoked for "${pick.label}".`);
     }
 
@@ -143,13 +157,5 @@ export class AIChatViewContribution
             .map(f => `line ${f.line}: ${f.kind} (${f.severity}) ${f.redacted}`)
             .join('\n');
         this.messages.warn(`${findings.length} potential secret(s) detected:\n${summary}`);
-    }
-
-    override registerMenus(menus: MenuModelRegistry): void {
-        super.registerMenus(menus);
-        menus.registerMenuAction(CommonMenus.VIEW_VIEWS, {
-            commandId: OpenAIChatCommand.id,
-            label: 'AI Chat'
-        });
     }
 }

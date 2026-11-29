@@ -6,8 +6,8 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import { AbstractViewContribution } from '@theia/core/lib/browser/shell/view-contribution';
-import { Command, CommandRegistry, MenuModelRegistry } from '@theia/core/lib/common';
-import { CommonMenus, FrontendApplicationContribution, FrontendApplication } from '@theia/core/lib/browser';
+import { Command } from '@theia/core/lib/common';
+import { FrontendApplicationContribution, FrontendApplication } from '@theia/core/lib/browser';
 import { AgentModeWidget, AGENT_MODE_WIDGET_ID } from './agent-mode-widget';
 
 export const OpenAgentModeCommand: Command = {
@@ -32,20 +32,5 @@ export class AgentModeViewContribution
 
     async onStart(_app: FrontendApplication): Promise<void> {
         // Leave the panel closed by default; the user opens it on demand.
-    }
-
-    override registerCommands(commands: CommandRegistry): void {
-        super.registerCommands(commands);
-        commands.registerCommand(OpenAgentModeCommand, {
-            execute: () => this.openView({ activate: true, reveal: true }),
-        });
-    }
-
-    override registerMenus(menus: MenuModelRegistry): void {
-        super.registerMenus(menus);
-        menus.registerMenuAction(CommonMenus.VIEW_VIEWS, {
-            commandId: OpenAgentModeCommand.id,
-            label: 'Agent Mode',
-        });
     }
 }

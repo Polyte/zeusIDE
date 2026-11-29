@@ -37,7 +37,7 @@ check('main entry exists on disk',
 check('license + author present', !!appPkg.license && !!appPkg.author);
 check('electron-builder in devDependencies',
     !!(appPkg.devDependencies && appPkg.devDependencies['electron-builder']));
-for (const s of ['package:pre', 'dist:linux', 'dist:win', 'dist:mac', 'package:dir']) {
+for (const s of ['package:pre', 'dist:linux', 'dist:win', 'dist:mac', 'dist:mac:installer', 'package:dir']) {
     check(`script "${s}"`, !!(appPkg.scripts && appPkg.scripts[s]));
 }
 check('root LICENSE exists (NSIS references it)', existsSync(join(ROOT, 'LICENSE')));
@@ -57,6 +57,14 @@ try {
     check('config parses as YAML', false, 'js-yaml not installed yet — using text checks');
     cfg = { _raw: raw };
 }
+
+check('product.json is included at the root of the packaged app for Extension Authoring',
+    existsSync(join(APP, 'product.json')) && cfg?.files?.includes('product.json'));
+const splashPage = appPkg.theia?.frontend?.config?.electron?.splashScreenOptions?.content;
+check('Electron splash page and emblem are included in the packaged app',
+    splashPage && [splashPage, 'resources/icon.png'].every(file => existsSync(join(APP, file)) && cfg?.files?.includes(file)));
+check('macOS installer targets /Applications and includes the introduction and summary pages',
+    cfg?.pkg?.installLocation === '/Applications' && [cfg.pkg.welcome, cfg.pkg.conclusion].every(file => file && existsSync(join(APP, 'resources', file))));
 
 const targetDeclared = (os, t) => {
     if (cfg && cfg[os] && Array.isArray(cfg[os].target)) {

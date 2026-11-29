@@ -35,6 +35,8 @@ interface RawOllamaToolCall {
     function?: { index?: number; name?: string; arguments?: unknown };
 }
 
+class OllamaToolsUnsupportedError extends Error {}
+
 /** Pull tool-call deltas out of a raw Ollama message, if present. */
 function toolCallsFrom(calls: RawOllamaToolCall[] | undefined, base: number): ToolCallDelta[] | undefined {
     if (!Array.isArray(calls) || calls.length === 0) return undefined;
@@ -61,6 +63,8 @@ export interface GatewayChatRunnerOptions {
     ollamaBaseUrl?: string;
     /** Whether the active provider is Ollama-family (uses the non-stream path). */
     ollama?: boolean;
+    /** Notify the task UI when an Ollama model falls back to text only. */
+    onTextOnlyModel?: (model: string) => void;
     /**
      * Fail-closed egress guard, invoked ONCE before any provider dispatch (both
      * the streaming and the non-streaming Ollama path). It must THROW
@@ -73,6 +77,8 @@ export interface GatewayChatRunnerOptions {
 }
 
 export class GatewayChatRunner implements ChatRunner {
+    private readonly textOnlyModels = new Set<string>();
+
     constructor(
         private readonly provider: LLMProvider,
         private readonly opts: GatewayChatRunnerOptions = {},
@@ -84,14 +90,26 @@ export class GatewayChatRunner implements ChatRunner {
         this.opts.egressGuard?.(req);
         const hasTools = Array.isArray(req.tools) && req.tools.length > 0;
         if (hasTools && this.opts.ollama && this.opts.ollamaBaseUrl) {
-            yield* this.runOllamaNonStreaming(req, opts);
+            if (!this.textOnlyModels.has(req.model)) {
+                try {
+                    yield* this.runOllamaNonStreaming(req, opts);
+                    return;
+                } catch (error) {
+                    if (!(error instanceof OllamaToolsUnsupportedError)) {
+                        throw error;
+                    }
+                    this.textOnlyModels.add(req.model);
+                    this.opts.onTextOnlyModel?.(req.model);
+                }
+            }
+            yield* this.runStreaming({ ...req, tools: undefined }, opts, true);
             return;
         }
         yield* this.runStreaming(req, opts);
     }
 
     /** Streaming path (text-only, or non-Ollama providers). */
-    private async *runStreaming(req: ChatRequest, opts?: ChatRunOpts): AsyncIterable<ChatChunk> {
+    private async *runStreaming(req: ChatRequest, opts?: ChatRunOpts, textOnly = false): AsyncIterable<ChatChunk> {
         const gwReq = {
             model: req.model,
             messages: req.messages,
@@ -105,8 +123,14 @@ export class GatewayChatRunner implements ChatRunner {
         let base = 0;
         for await (const gw of this.provider.chat(gwReq as never, chatOpts) as AsyncIterable<GwChunk>) {
             const chunk: ChatChunk = { delta: gw.delta ?? '' };
-            if (gw.finishReason !== undefined) chunk.finishReason = gw.finishReason;
+            if (gw.finishReason !== undefined) {
+                chunk.finishReason = textOnly && gw.finishReason === 'tool_calls' ? 'stop' : gw.finishReason;
+            }
             if (gw.usage !== undefined) chunk.usage = gw.usage;
+            if (textOnly) {
+                yield chunk;
+                continue;
+            }
             if (gw.toolCalls && gw.toolCalls.length > 0) {
                 chunk.toolCalls = gw.toolCalls;
                 base += gw.toolCalls.length;
@@ -143,7 +167,18 @@ export class GatewayChatRunner implements ChatRunner {
             signal: opts?.signal,
         });
         if (!res.ok) {
-            throw new Error(`Ollama /api/chat failed: HTTP ${res.status} ${await res.text().catch(() => '')}`);
+            const body = await res.text().catch(() => '');
+            const message = `Ollama /api/chat failed: HTTP ${res.status} ${body}`;
+            if (res.status === 400) {
+                let reason: unknown;
+                try {
+                    reason = JSON.parse(body)?.error;
+                } catch { /* Preserve the original HTTP error for non-JSON responses. */ }
+                if (typeof reason === 'string' && /\bdoes not support tools\.?$/i.test(reason.trim())) {
+                    throw new OllamaToolsUnsupportedError(message);
+                }
+            }
+            throw new Error(message);
         }
         const data = await res.json() as {
             message?: { content?: string; tool_calls?: RawOllamaToolCall[] };

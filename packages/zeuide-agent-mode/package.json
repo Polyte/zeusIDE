@@ -13,9 +13,11 @@
     "@theia/workspace": "1.77.0",
     "@zeuide/agents-core": "0.1.0",
     "@zeuide/ai-gateway": "0.1.0",
-    "@zeuide/security": "0.1.0"
+    "@zeuide/security": "0.1.0",
+    "diff": "^5.2.2"
   },
   "devDependencies": {
+    "@types/diff": "^5.2.3",
     "@types/node": "^20.14.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

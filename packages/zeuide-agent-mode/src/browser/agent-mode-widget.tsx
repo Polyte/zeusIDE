@@ -14,9 +14,10 @@
  */
 
 import * as React from '@theia/core/shared/react';
+import { structuredPatch, type ParsedDiff } from 'diff';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget, Message } from '@theia/core/lib/browser/widgets';
-import { MessageService } from '@theia/core/lib/common';
+import { CommandService, MessageService } from '@theia/core/lib/common';
 import {
     ZeuAgentService,
     ZeuAgentStatus,
@@ -44,6 +45,7 @@ interface LogEntry {
 interface PendingApproval {
     actionId: string;
     action: ZeuPendingAction;
+    patch?: ParsedDiff;
 }
 
 @injectable()
@@ -58,6 +60,9 @@ export class AgentModeWidget extends ReactWidget {
     @inject(MessageService)
     protected readonly messageService: MessageService;
 
+    @inject(CommandService)
+    protected readonly commands: CommandService;
+
     @inject(ZeuAgentConfigReader)
     protected readonly configReader: ZeuAgentConfigReader;
 
@@ -66,6 +71,7 @@ export class AgentModeWidget extends ReactWidget {
     protected selectedMode: ZeuAgentMode = 'agent';
     protected multiAgent = false;
     protected prompt = '';
+    protected planDraft: string | undefined;
     protected status: ZeuAgentStatus | undefined;
 
     protected running = false;
@@ -128,7 +134,7 @@ export class AgentModeWidget extends ReactWidget {
         this.update();
     }
 
-    protected async run(): Promise<void> {
+    protected async run(approvedSteps?: string[]): Promise<void> {
         const text = this.prompt.trim();
         if (!text || this.running) {
             return;
@@ -136,13 +142,15 @@ export class AgentModeWidget extends ReactWidget {
         if (!this.status?.workspaceRoot) {
             this.messageService.warn('Open a folder/workspace before running an agent task.');
         }
+        const mode = approvedSteps ? 'agent' : this.selectedMode;
+        this.planDraft = undefined;
         this.log = [];
         this.pending = [];
         this.checkpoints = [];
         this.usage = {};
         this.currentStep = 0;
         this.running = true;
-        this.addLog({ kind: 'info', text: `▶ Running "${this.selectedAgent}" agent in ${this.selectedMode} mode` });
+        this.addLog({ kind: 'info', text: `▶ Running "${this.selectedAgent}" agent in ${mode} mode` });
 
         const taskId = this.newTaskId();
         this.activeTaskId = taskId;
@@ -154,7 +162,10 @@ export class AgentModeWidget extends ReactWidget {
                 this.handleEvent(event, buf => { assistantBuf = buf; }, () => assistantBuf);
             },
             onApprovalRequest: (actionId, action) => {
-                this.pending.push({ actionId, action });
+                const patch = action.before !== undefined && action.after !== undefined
+                    ? structuredPatch('', '', action.before, action.after, undefined, undefined, { context: 3, maxEditLength: 1200 })
+                    : undefined;
+                this.pending.push({ actionId, action, patch });
                 this.addLog({ kind: 'approval', text: `⏸ Approval needed: ${action.summary}` });
             },
             onDone: (result: ZeuAgentRunResult) => this.finishTask(result),
@@ -167,9 +178,10 @@ export class AgentModeWidget extends ReactWidget {
         try {
             await this.agentService.startTask(taskId, {
                 agentId: this.selectedAgent,
-                mode: this.selectedMode,
+                mode,
                 prompt: text,
                 multiAgent: this.multiAgent,
+                approvedSteps,
             });
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
@@ -242,11 +254,24 @@ export class AgentModeWidget extends ReactWidget {
             case 'error':
                 this.addLog({ kind: 'error', text: `Error${event.stepIndex !== undefined ? ` (step ${event.stepIndex + 1})` : ''}: ${event.error}` });
                 break;
+            case 'cloud-consent-required':
+                void this.reviewCloudConsent(event.providerId, event.workspace);
+                break;
+            case 'text-only-model':
+                this.addLog({ kind: 'info', text: `“${event.model}” does not support tools. This run can answer in text only. Select a tool-capable model for file edits or terminal commands.` });
+                break;
             case 'done':
                 this.mergeUsage(event.usage);
                 break;
             default:
                 break;
+        }
+    }
+
+    protected async reviewCloudConsent(providerId: string, workspace: string): Promise<void> {
+        const action = await this.messageService.warn(`Cloud provider “${providerId}” needs permission to receive data from this workspace.`, 'Review consent');
+        if (action === 'Review consent') {
+            await this.commands.executeCommand('zeuide.security.grantConsent', providerId, workspace);
         }
     }
 
@@ -274,6 +299,11 @@ export class AgentModeWidget extends ReactWidget {
         if (result) {
             this.usage = result.usage ?? this.usage;
             this.checkpoints = result.checkpoints ?? [];
+            if (result.reviewPlan) {
+                this.planDraft = result.reviewPlan.join('\n');
+                this.update();
+                return;
+            }
             this.addLog({ kind: 'info', text: `■ Done (${result.stopReason}) · ${result.stepCount} step(s)` });
         }
         // Refresh checkpoints for rollback regardless.
@@ -371,6 +401,7 @@ export class AgentModeWidget extends ReactWidget {
                             onChange={e => { this.selectedMode = e.target.value as ZeuAgentMode; this.update(); }}
                         >
                             <option value='ask'>Ask (no tools)</option>
+                            <option value='plan'>Plan (review first)</option>
                             <option value='edit'>Edit (approve writes)</option>
                             <option value='agent'>Agent (approve all)</option>
                         </select>
@@ -382,7 +413,7 @@ export class AgentModeWidget extends ReactWidget {
                     rows={3}
                     value={this.prompt}
                     disabled={this.running}
-                    onChange={e => { this.prompt = e.target.value; this.update(); }}
+                    onChange={e => { this.prompt = e.target.value; this.planDraft = undefined; this.update(); }}
                     onKeyDown={e => {
                         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                             e.preventDefault();
@@ -404,10 +435,26 @@ export class AgentModeWidget extends ReactWidget {
                 <div className='zeuide-agent-buttons'>
                     {this.running
                         ? <button className='theia-button' onClick={() => void this.stop()}>Stop</button>
-                        : <button className='theia-button' onClick={() => void this.run()}>Run</button>}
+                        : <button className='theia-button' onClick={() => void this.run()}>{this.selectedMode === 'plan' ? 'Generate plan' : 'Run'}</button>}
                 </div>
+                {this.selectedMode === 'plan' && this.planDraft !== undefined && this.renderPlanReview(this.planDraft)}
             </div>
         );
+    }
+
+    protected renderPlanReview(draft: string): React.ReactNode {
+        const steps = draft.split('\n').map(step => step.trim()).filter(Boolean);
+        return <div className='zeuide-agent-approval'>
+            <label className='zeuide-agent-approval-title' htmlFor='zeuide-agent-plan-review'>Review plan</label>
+            <textarea
+                id='zeuide-agent-plan-review'
+                className='theia-input zeuide-agent-prompt'
+                rows={6}
+                value={draft}
+                onChange={event => { this.planDraft = event.target.value; this.update(); }}
+            />
+            <button className='theia-button' disabled={this.running || !steps.length} onClick={() => void this.run(steps)}>Run reviewed plan</button>
+        </div>;
     }
 
     protected renderApprovals(): React.ReactNode {
@@ -419,7 +466,7 @@ export class AgentModeWidget extends ReactWidget {
                 {this.pending.map(p => (
                     <div key={p.actionId} className='zeuide-agent-approval'>
                         <div className='zeuide-agent-approval-title'>Approve {p.action.kind}: {p.action.summary}</div>
-                        {this.renderActionBody(p.action)}
+                        {this.renderActionBody(p)}
                         <div className='zeuide-agent-approval-buttons'>
                             <button className='theia-button' onClick={() => void this.approve(p.actionId, true)}>Approve</button>
                             <button className='theia-button secondary' onClick={() => void this.approve(p.actionId, false)}>Reject</button>
@@ -430,25 +477,29 @@ export class AgentModeWidget extends ReactWidget {
         );
     }
 
-    protected renderActionBody(action: ZeuPendingAction): React.ReactNode {
+    protected renderActionBody({ action, patch }: PendingApproval): React.ReactNode {
         if (action.kind === 'command') {
             return <pre className='zeuide-agent-cmd'>$ {action.command}</pre>;
         }
-        if (action.kind === 'write') {
-            const beforeLines = (action.before ?? '').split('\n').filter((_, i, a) => !(a.length === 1 && a[0] === ''));
-            const afterLines = (action.after ?? '').split('\n');
+        if (action.kind === 'write' || action.kind === 'delete') {
             return (
                 <div className='zeuide-agent-diff'>
                     <div className='zeuide-agent-diff-path'>{action.path}</div>
-                    <pre>
-                        {beforeLines.map((l, i) => <div key={`b${i}`} className='zeuide-diff-del'>- {l}</div>)}
-                        {afterLines.map((l, i) => <div key={`a${i}`} className='zeuide-diff-add'>+ {l}</div>)}
-                    </pre>
+                    {!patch
+                        ? <div>{action.previewError ?? 'This change is too large to display as a diff.'}</div>
+                        : patch.hunks.length === 0
+                            ? <div>No text changes.</div>
+                            : <pre aria-label='Proposed file diff'>
+                                {patch.hunks.map(hunk => <React.Fragment key={`${hunk.oldStart}:${hunk.newStart}`}>
+                                    <span className='zeuide-diff-hunk'>@@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@{'\n'}</span>
+                                    {hunk.lines.map((line, index) => <span
+                                        key={index}
+                                        className={line.startsWith('+') ? 'zeuide-diff-add' : line.startsWith('-') ? 'zeuide-diff-del' : undefined}
+                                    >{line}{'\n'}</span>)}
+                                </React.Fragment>)}
+                            </pre>}
                 </div>
             );
-        }
-        if (action.kind === 'delete') {
-            return <pre className='zeuide-agent-cmd'>delete {action.path}</pre>;
         }
         return null;
     }

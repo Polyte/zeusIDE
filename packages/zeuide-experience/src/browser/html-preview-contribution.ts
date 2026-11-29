@@ -27,9 +27,7 @@ export class HTMLPreviewContribution extends AbstractViewContribution<HtmlPrevie
     }
 
     override registerMenus(menus: MenuModelRegistry): void {
-        super.registerMenus(menus);
         menus.registerMenuAction(CommonMenus.VIEW_VIEWS, { commandId: OPEN_HTML_PREVIEW.id, label: 'HTML Preview' });
-        menus.registerMenuAction(CommonMenus.VIEW, { commandId: OPEN_HTML_PREVIEW.id, label: OPEN_HTML_PREVIEW.label, order: '8_html_preview' });
     }
 
     async onStart(_app: FrontendApplication): Promise<void> { /* Leave the preview closed until requested. */ }
