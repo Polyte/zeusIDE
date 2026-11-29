@@ -1,0 +1,21 @@
+:root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #101114; color: #f5f5f6; font-synthesis: none; text-rendering: optimizeLegibility; }
+* { box-sizing: border-box; }
+html, body { width: 100%; min-height: 100%; margin: 0; }
+body { min-height: 100svh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); background: radial-gradient(ellipse at 50% 0%, #21242b 0%, #101114 58%); }
+.connect-card { width: min(100%, 440px); padding: 34px 28px 26px; border: 1px solid #30323a; border-radius: 24px; background: rgba(24, 25, 29, .94); box-shadow: 0 28px 90px #0008; }
+.logo { display: block; width: 76px; height: 76px; margin: 0 auto 20px; object-fit: contain; border-radius: 18px; }
+.eyebrow { margin: 0 0 8px; text-align: center; color: #b9a5ef; font-size: 11px; font-weight: 700; letter-spacing: .16em; }
+h1 { margin: 0; text-align: center; font-size: clamp(26px, 7vw, 32px); line-height: 1.15; letter-spacing: -.035em; }
+.intro { margin: 14px 0 28px; color: #b5b6bf; text-align: center; font-size: 15px; line-height: 1.55; }
+label { display: block; margin-bottom: 8px; color: #e2e2e7; font-size: 13px; font-weight: 600; }
+input { display: block; width: 100%; min-height: 50px; padding: 0 14px; border: 1px solid #454751; border-radius: 11px; outline: none; background: #101115; color: #f5f5f6; font: inherit; font-size: 16px; }
+input:focus { border-color: #b9a5ef; box-shadow: 0 0 0 3px #b9a5ef30; }
+.hint, .footnote { color: #898b96; font-size: 12px; line-height: 1.5; }
+.hint { margin: 9px 2px 18px; }
+button { display: flex; width: 100%; min-height: 52px; align-items: center; justify-content: space-between; padding: 0 16px; border: 0; border-radius: 11px; background: #b9a5ef; color: #16131d; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+button:active { transform: scale(.99); }
+button b { font-size: 21px; }
+.footnote { margin: 20px 0 0; text-align: center; }
+.error { margin: 0 0 14px; color: #ff8989; font-size: 13px; line-height: 1.45; }
+@media (min-width: 600px) { .connect-card { padding: 40px 36px 30px; } }
+@media (prefers-reduced-motion: no-preference) { .connect-card { animation: enter .4s ease-out both; } @keyframes enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } } }

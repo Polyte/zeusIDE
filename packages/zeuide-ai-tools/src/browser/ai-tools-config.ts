@@ -51,7 +51,7 @@ export class ZeuAIToolsConfigReader {
     read(): AIToolsConfig {
         return {
             provider: this.preferences.get<string>(PREF_PROVIDER, 'ollama') || 'ollama',
-            model: this.preferences.get<string>(PREF_MODEL, '') || '',
+            model: this.preferences.get<string>(PREF_MODEL, 'qwen3.5:9b') || 'qwen3.5:9b',
             baseUrl: this.preferences.get<string>(PREF_BASE_URL, '') || '',
             embedModel: this.preferences.get<string>(PREF_EMBED_MODEL, 'nomic-embed-text') || 'nomic-embed-text',
             // Pass through as-is (may be undefined if the global schema isn't

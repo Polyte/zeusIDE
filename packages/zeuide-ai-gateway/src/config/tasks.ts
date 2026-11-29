@@ -18,8 +18,8 @@ export function defaultLocalTasks(opts?: {
   fallbackProvider?: string;
 }): TaskConfig {
   const provider = opts?.provider ?? 'ollama';
-  const chatModel = opts?.chatModel ?? 'llama3.1';
-  const codeModel = opts?.codeModel ?? 'qwen2.5-coder';
+  const chatModel = opts?.chatModel ?? 'qwen3.5:9b';
+  const codeModel = opts?.codeModel ?? 'qwen3.5:9b';
   const embedModel = opts?.embedModel ?? 'nomic-embed-text';
   const fb = opts?.fallbackProvider;
 

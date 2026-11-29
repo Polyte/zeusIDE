@@ -67,7 +67,7 @@ import {
 /** Sensible default model string when the provider lists nothing and the user
  * has not chosen one. Nothing is faked — a request with this model still hits a
  * real provider and will surface a real error if the model is absent. */
-const FALLBACK_MODEL = 'llama3.2';
+const FALLBACK_MODEL = 'qwen3.5:9b';
 
 /** Cloud providers that cannot dispatch without a backend key. */
 const KEY_REQUIRED_PROVIDERS: ReadonlySet<string> = new Set([
@@ -84,7 +84,7 @@ export class ZeuAIServiceImpl implements ZeuAIService {
 
     protected config: ZeuAIConfig = {
         provider: 'ollama',
-        model: '',
+        model: 'qwen3.5:9b',
         baseUrl: '',
         completionEnabled: false
     };
@@ -362,7 +362,8 @@ export class ZeuAIServiceImpl implements ZeuAIService {
      * key when one is required. Used for status lists and auto-picking, so a
      * broken model is never silently selected. */
     protected async usableModelIds(provider: LLMProvider, providerId: string): Promise<string[]> {
-        const listed = this.availability.filterModels(providerId, await provider.listModels());
+        const listed = this.availability.filterModels(providerId, await provider.listModels())
+            .filter(model => !model.id.toLowerCase().includes('dolphin'));
         if (providerId !== 'unified') {
             if (KEY_REQUIRED_PROVIDERS.has(providerId)
                 && !(hasProviderKey(providerId, process.env) || await this.secrets.get(providerId))) {

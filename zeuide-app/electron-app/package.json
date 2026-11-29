@@ -44,7 +44,8 @@
     "zeuide-ai-tools": "0.1.0",
     "zeuide-arcade": "0.1.0",
     "zeuide-branding": "0.1.0",
-    "zeuide-dashboard": "0.1.0"
+    "zeuide-dashboard": "0.1.0",
+    "zeuide-welcome": "0.1.0"
   },
   "devDependencies": {
     "@theia/cli": "1.77.0",
@@ -65,7 +66,7 @@
             "textMateRules": [
               { "scope": ["entity.name.tag", "entity.name.tag.html"], "settings": { "foreground": "#7dd3fc" } },
               { "scope": ["entity.other.attribute-name", "entity.other.attribute-name.html"], "settings": { "foreground": "#f6c177" } },
-              { "scope": ["punctuation.definition.tag"], "settings": { "foreground": "#c4a7e7" } },
+              { "scope": ["punctuation.definition.tag"], "settings": { "foreground": "#d1d5db" } },
               { "scope": ["string", "string.quoted", "string.quoted.double", "string.quoted.single", "string.quoted.double.html", "string.quoted.single.html"], "settings": { "foreground": "#a6da95" } },
               { "scope": ["variable", "variable.other", "variable.parameter", "variable.other.constant", "variable.other.readwrite", "variable.other.property"], "settings": { "foreground": "#9ccfd8" } },
               { "scope": ["keyword", "keyword.control", "keyword.operator", "storage", "storage.type", "storage.modifier"], "settings": { "foreground": "#eb6f92" } },

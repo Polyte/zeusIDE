@@ -127,6 +127,14 @@
 .zeuide-dash-title { font-size: 1.2em; font-weight: 600; }
 .zeuide-dash-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .zeuide-dash-action { display: inline-flex; align-items: center; gap: 6px; }
+.zeuide-dash-control-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--theia-widget-border); }
+.zeuide-dash-control-row > span { color: var(--theia-descriptionForeground); }
+.zeuide-dash-control-row .theia-button { min-width: 70px; }
+.zeuide-dash-control-row .theia-button.is-on { border-color: #777; }
+.zeuide-dash-font-controls { display: flex; align-items: center; gap: 6px; }
+.zeuide-dash-font-controls .theia-button { min-width: 42px; }
+.zeuide-dash-font-controls output { min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+.zeuide-dash-reset-editor { margin-top: 10px; }
 .zeuide-dash-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));

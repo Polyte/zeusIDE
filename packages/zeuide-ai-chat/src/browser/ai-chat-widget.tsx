@@ -10,17 +10,21 @@
 import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget, Message } from '@theia/core/lib/browser/widgets';
+import { ConfirmDialog } from '@theia/core/lib/browser';
 import { MessageService, Disposable } from '@theia/core/lib/common';
 import {
     ZeuAIService,
     ZeuAIStatus,
     ZeuChatMessage,
     ZeuChatResult,
-    ZeuSecretWarning
+    ZeuSecretWarning,
+    ZeuSecurityStatus
 } from '../common/protocol';
 import { ZeuAIClientImpl } from './ai-chat-client';
-import { PREF_MODEL, PREF_PROVIDER, ZeuAIConfigReader } from './ai-chat-preferences';
+import { PREF_LOCAL_ONLY, PREF_MODEL, PREF_PROVIDER, PREF_SECRET_SCAN, ZeuAIConfigReader } from './ai-chat-preferences';
 import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
+import { WorkspaceService } from '@theia/workspace/lib/browser';
+import { EditorManager } from '@theia/editor/lib/browser';
 
 export const AI_CHAT_WIDGET_ID = 'zeuide-ai-chat';
 
@@ -51,10 +55,18 @@ export class AIChatWidget extends ReactWidget {
     @inject(PreferenceService)
     protected readonly preferences: PreferenceService;
 
+    @inject(WorkspaceService)
+    protected readonly workspaceService: WorkspaceService;
+
+    @inject(EditorManager)
+    protected readonly editorManager: EditorManager;
+
     protected transcript: TranscriptEntry[] = [];
     protected inputValue = '';
+    protected attachedContext = '';
     protected busy = false;
     protected status: ZeuAIStatus | undefined;
+    protected securityStatus: ZeuSecurityStatus | undefined;
     /** User-picked model id (persisted via the `zeuide.ai.model` preference). */
     protected selectedModelId: string | undefined;
     protected activeRequestId: string | undefined;
@@ -115,9 +127,12 @@ export class AIChatWidget extends ReactWidget {
 
     async refreshStatus(): Promise<void> {
         try {
-            this.status = await this.aiService.getStatus();
+            [this.status, this.securityStatus] = await Promise.all([
+                this.aiService.getStatus(), this.aiService.getSecurityStatus()
+            ]);
         } catch (err) {
             this.status = undefined;
+            this.securityStatus = undefined;
         }
         this.update();
     }
@@ -143,7 +158,8 @@ export class AIChatWidget extends ReactWidget {
     }
 
     protected async send(): Promise<void> {
-        const text = this.inputValue.trim();
+        const prompt = this.inputValue.trim();
+        const text = prompt ? `${prompt}${this.attachedContext}` : this.attachedContext.trim();
         if (!text || this.busy) {
             return;
         }
@@ -151,6 +167,7 @@ export class AIChatWidget extends ReactWidget {
         const assistant: TranscriptEntry = { role: 'assistant', content: '', streaming: true };
         this.transcript.push(assistant);
         this.inputValue = '';
+        this.attachedContext = '';
         this.busy = true;
         // Clear any prior warning; a fresh one fires if this payload warrants it.
         this.secretWarning = undefined;
@@ -233,12 +250,39 @@ export class AIChatWidget extends ReactWidget {
         }
     }
 
+    protected attachEditorContext(selectionOnly: boolean): void {
+        const widget = this.editorManager.currentEditor;
+        if (!widget) {
+            this.messageService.info('Open a source file in the editor first.');
+            return;
+        }
+        const editor = widget.editor;
+        const selection = editor.selection;
+        const hasSelection = !!selection && !(selection.start.line === selection.end.line && selection.start.character === selection.end.character);
+        if (selectionOnly && !hasSelection) {
+            this.messageService.info('Select some code first, then attach the selection.');
+            return;
+        }
+        const code = selectionOnly && selection
+            ? editor.document.getText({ start: selection.start, end: selection.end })
+            : editor.document.getText();
+        if (!code.trim()) {
+            this.messageService.info('The active editor is empty.');
+            return;
+        }
+        const clipped = code.length > 16000 ? `${code.slice(0, 16000)}\n… [truncated]` : code;
+        const label = selectionOnly ? 'selection' : editor.document.languageId;
+        this.attachedContext = `\n\nContext from ${editor.uri.path.toString()} (${label}):\n\`\`\`${editor.document.languageId}\n${clipped}\n\`\`\``;
+        this.update();
+    }
+
     protected clear(): void {
         if (this.busy) {
             return;
         }
         this.transcript = [];
         this.secretWarning = undefined;
+        this.attachedContext = '';
         this.update();
     }
 
@@ -307,12 +351,54 @@ export class AIChatWidget extends ReactWidget {
                     {dot} {label}
                 </span>
                 <span className='zeuide-ai-header-actions'>
+                    {this.renderPrivacyControls()}
                     {this.renderModelSelect()}
                     <button className='theia-button secondary' title='Refresh provider status' onClick={() => void this.refreshStatus()}>⟳</button>
                     <button className='theia-button secondary' title='Clear conversation' disabled={this.busy} onClick={() => this.clear()}>Clear</button>
                 </span>
             </div>
         );
+    }
+
+    protected renderPrivacyControls(): React.ReactNode {
+        const security = this.securityStatus;
+        const provider = this.status?.provider;
+        const localProviders = ['ollama', 'lmstudio', 'llamacpp', 'vllm'];
+        const localProvider = !!provider && localProviders.includes(provider.toLowerCase());
+        const workspace = this.workspaceService.tryGetRoots()[0]?.resource.toString();
+        const consented = !!provider && !!security?.consents.some(c => c.providerId.toLowerCase() === provider.toLowerCase()
+            && (!c.workspace || c.workspace === workspace));
+        const cloudLabel = localProvider ? 'Local provider' : security?.localOnly ? 'Cloud blocked · local-only' : `Cloud ${consented ? 'consent recorded' : 'consent required'}`;
+        return <div className='zeuide-ai-privacy-controls' title='AI privacy and outbound data controls'>
+            <span className={`zeuide-ai-privacy-badge${localProvider ? ' is-local' : ''}`}>
+                {security?.localOnly ? 'Local-only ON' : cloudLabel}
+            </span>
+            <label title='Block all cloud AI providers'>
+                <input type='checkbox' checked={security?.localOnly ?? this.preferences.get<boolean>(PREF_LOCAL_ONLY, false)}
+                    onChange={event => void this.preferences.updateValue(PREF_LOCAL_ONLY, event.currentTarget.checked).then(() => this.refreshStatus())} />
+                Local only
+            </label>
+            <select className='theia-select' aria-label='Secret scanning policy' title='Secret scanning for outbound cloud requests'
+                value={security?.secretScanPolicy ?? this.preferences.get<string>(PREF_SECRET_SCAN, 'warn')}
+                onChange={event => void this.preferences.updateValue(PREF_SECRET_SCAN, event.currentTarget.value).then(() => this.refreshStatus())}>
+                <option value='off'>Secret scan: off</option><option value='warn'>Secret scan: warn</option><option value='block'>Secret scan: block</option>
+            </select>
+            {!localProvider && provider && !security?.localOnly && !consented && <button className='theia-button secondary'
+                onClick={() => void this.requestCloudConsent(provider)}>Allow cloud…</button>}
+        </div>;
+    }
+
+    protected async requestCloudConsent(provider: string): Promise<void> {
+        const accepted = await new ConfirmDialog({
+            title: 'Allow this cloud provider?',
+            msg: `Prompts and any workspace context sent by AI features may be processed by “${provider}”. Grant access for the current workspace?`,
+            ok: 'Allow for this workspace'
+        }).open();
+        if (!accepted) { return; }
+        const root = this.workspaceService.tryGetRoots()[0];
+        await this.aiService.grantConsent(provider, root?.resource.toString());
+        await this.refreshStatus();
+        this.messageService.info(`Cloud consent recorded for ${provider}.`);
     }
 
     /** Model dropdown in the header: listed when the provider reports models. */
@@ -339,9 +425,14 @@ export class AIChatWidget extends ReactWidget {
     protected renderInput(): React.ReactNode {
         return (
             <div className='zeuide-ai-chat-input'>
+                <div className='zeuide-ai-context-actions'>
+                    <button className='theia-button secondary' title='Attach the active selection to your next AI request' onClick={() => this.attachEditorContext(true)}><i className='codicon codicon-selection' /> Add selection</button>
+                    <button className='theia-button secondary' title='Attach the active file to your next AI request' onClick={() => this.attachEditorContext(false)}><i className='codicon codicon-file-code' /> Add active file</button>
+                    {this.attachedContext && <><span title='Attached context is added to the next prompt'>Context attached</span><button className='theia-button secondary' title='Remove attached editor context' onClick={() => { this.attachedContext = ''; this.update(); }}>Remove</button></>}
+                </div>
                 <textarea
                     className='theia-input'
-                    placeholder='Message the model…  (Enter to send, Shift+Enter for newline)'
+                    placeholder='Message Qwen3.5…  (Enter to send, Shift+Enter for newline)'
                     value={this.inputValue}
                     rows={3}
                     onChange={e => { this.inputValue = e.target.value; this.update(); }}

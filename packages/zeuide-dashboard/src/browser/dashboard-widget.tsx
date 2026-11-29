@@ -17,6 +17,7 @@ import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget, Message } from '@theia/core/lib/browser/widgets';
 import { CommandRegistry, MessageService } from '@theia/core/lib/common';
+import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { EditorManager } from '@theia/editor/lib/browser';
 import URI from '@theia/core/lib/common/uri';
@@ -51,6 +52,11 @@ const QUICK_ACTIONS: QuickAction[] = [
     { label: 'Agent Mode', icon: 'robot', commands: ['zeuide.agent.toggle'] },
     { label: 'Model Manager', icon: 'chip', commands: ['zeuide.modelManager.toggle'] },
     { label: 'Semantic Search', icon: 'search', commands: ['zeuide.search.toggle'] },
+    { label: 'Run Project', icon: 'play', commands: ['zeuide.runProject'] },
+    { label: 'Start Debugging', icon: 'debug-alt', commands: ['zeuide.runDebug', 'workbench.action.debug.start'] },
+    { label: 'Review Code', icon: 'eye', commands: ['zeuide.tools.review'] },
+    { label: 'Generate Tests', icon: 'beaker', commands: ['zeuide.tools.tests'] },
+    { label: 'Security Scan', icon: 'shield', commands: ['zeuide.tools.security'] },
     { label: 'New File', icon: 'new-file', commands: ['workspace:newFile', 'file.newFile', 'core.newUntitledFile'] },
     { label: 'New Terminal', icon: 'terminal', commands: ['terminal:new', 'terminal:new:profile'] },
 ];
@@ -75,6 +81,9 @@ export class DashboardWidget extends ReactWidget {
 
     @inject(ZeuModelConfigReader)
     protected readonly configReader: ZeuModelConfigReader;
+
+    @inject(PreferenceService)
+    protected readonly preferences: PreferenceService;
 
     protected data: DashboardData | undefined;
     protected loading = false;
@@ -184,6 +193,7 @@ export class DashboardWidget extends ReactWidget {
                         {this.renderProviders(d)}
                         {this.renderModels(d)}
                         {this.renderUsage(d)}
+                        {this.renderEditorControls()}
                         {this.renderGit(d)}
                         {this.renderStats(d)}
                         {this.renderRecent(d)}
@@ -203,6 +213,62 @@ export class DashboardWidget extends ReactWidget {
                 ))}
             </div>
         );
+    }
+
+    protected async setEditorPreference(key: string, value: boolean | number | string): Promise<void> {
+        try {
+            await this.preferences.updateValue(key, value);
+            this.update();
+        } catch (error) {
+            this.messageService.error(`Could not update ${key}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    protected async resetEditorControls(): Promise<void> {
+        try {
+            await Promise.all([
+                this.preferences.updateValue('editor.minimap.enabled', true),
+                this.preferences.updateValue('editor.wordWrap', 'off'),
+                this.preferences.updateValue('editor.fontSize', 14)
+            ]);
+            this.update();
+        } catch (error) {
+            this.messageService.error(`Could not reset editor controls: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    protected renderEditorControls(): React.ReactNode {
+        const minimap = this.preferences.get<boolean>('editor.minimap.enabled', true);
+        const wordWrap = this.preferences.get<string>('editor.wordWrap', 'off');
+        const fontSize = this.preferences.get<number>('editor.fontSize', 14);
+        return <section className='zeuide-dash-card zeuide-dash-editor-controls'>
+            <h3>Editor Controls</h3>
+            <div className='zeuide-dash-control-row'>
+                <span>Minimap</span>
+                <button className={`theia-button secondary ${minimap ? 'is-on' : ''}`} aria-pressed={minimap}
+                    onClick={() => void this.setEditorPreference('editor.minimap.enabled', !minimap)}>
+                    <i className={`codicon codicon-${minimap ? 'check' : 'circle-slash'}`} /> {minimap ? 'On' : 'Off'}
+                </button>
+            </div>
+            <div className='zeuide-dash-control-row'>
+                <span>Word wrap</span>
+                <button className={`theia-button secondary ${wordWrap !== 'off' ? 'is-on' : ''}`} aria-pressed={wordWrap !== 'off'}
+                    onClick={() => void this.setEditorPreference('editor.wordWrap', wordWrap === 'off' ? 'on' : 'off')}>
+                    <i className={`codicon codicon-${wordWrap === 'off' ? 'wrap' : 'check'}`} /> {wordWrap === 'off' ? 'Off' : 'On'}
+                </button>
+            </div>
+            <div className='zeuide-dash-control-row'>
+                <span>Editor text</span>
+                <div className='zeuide-dash-font-controls'>
+                    <button className='theia-button secondary' aria-label='Decrease editor text size' disabled={fontSize <= 10}
+                        onClick={() => void this.setEditorPreference('editor.fontSize', Math.max(10, fontSize - 1))}>A−</button>
+                    <output>{fontSize}px</output>
+                    <button className='theia-button secondary' aria-label='Increase editor text size' disabled={fontSize >= 24}
+                        onClick={() => void this.setEditorPreference('editor.fontSize', Math.min(24, fontSize + 1))}>A+</button>
+                </div>
+            </div>
+            <button className='theia-button secondary zeuide-dash-reset-editor' onClick={() => void this.resetEditorControls()}>Reset editor layout</button>
+        </section>;
     }
 
     protected renderProviders(d: DashboardData): React.ReactNode {

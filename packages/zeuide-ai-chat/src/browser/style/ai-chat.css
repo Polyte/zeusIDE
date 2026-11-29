@@ -84,7 +84,7 @@
 }
 
 .zeuide-ai-msg-user .zeuide-ai-msg-content {
-    background: var(--theia-editor-selectionBackground);
+    background: #222;
 }
 
 .zeuide-ai-msg-error .zeuide-ai-msg-content {
@@ -109,6 +109,10 @@
     flex-direction: column;
     gap: 6px;
 }
+
+.zeuide-ai-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.zeuide-ai-context-actions .theia-button { min-height: 30px; padding: 3px 8px; font-size: 11px; }
+.zeuide-ai-context-actions > span { color: var(--theia-descriptionForeground); font-size: 11px; }
 
 .zeuide-ai-chat-input textarea {
     width: 100%;
@@ -159,3 +163,8 @@
 .zeuide-ai-secret-warning-dismiss:hover {
     opacity: 1;
 }
+.zeuide-ai-privacy-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; padding: 6px 8px; border-bottom: 1px solid var(--theia-widget-border); font-size: 11px; }
+.zeuide-ai-privacy-controls label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.zeuide-ai-privacy-badge { color: var(--theia-editorWarning-foreground); }
+.zeuide-ai-privacy-badge.is-local { color: var(--theia-testing-iconPassed); }
+.zeuide-ai-privacy-controls .theia-select { max-width: 150px; }

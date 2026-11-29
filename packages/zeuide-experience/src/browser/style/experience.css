@@ -65,3 +65,24 @@ html.zeuide-background-enabled .monaco-editor { background-color: color-mix(in s
 .html-preview-empty > .codicon { font-size: 28px; color: var(--theia-button-background); }
 .html-preview-empty.error { color: var(--theia-errorForeground, #f48771); }
 .html-preview-drop-active { outline: 2px dashed var(--theia-focusBorder); outline-offset: -4px; }
+.zeuide-internal-browser { min-width: 0; }
+.zeuide-browser-shell { height: 100%; min-height: 300px; display: flex; flex-direction: column; }
+.zeuide-browser-toolbar { display: flex; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid var(--theia-panel-border, var(--theia-widget-border)); }
+.zeuide-browser-toolbar input { flex: 1; min-width: 80px; height: 28px; box-sizing: border-box; padding: 4px 8px; color: var(--theia-input-foreground); background: var(--theia-input-background); border: 1px solid var(--theia-input-border, var(--theia-widget-border)); border-radius: 3px; }
+.zeuide-browser-shell iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
+.zeuide-browser-launch-message { padding: 7px 12px; color: var(--theia-ui-font-color1); background: var(--theia-editor-inactiveSelectionBackground); border-bottom: 1px solid var(--theia-widget-border); font-size: 12px; }
+.zeuide-browser-devtools { display: flex; flex: 0 0 230px; min-height: 130px; flex-direction: column; border-top: 1px solid var(--theia-widget-border); background: var(--theia-sideBar-background); color: var(--theia-sideBar-foreground); }
+.zeuide-browser-devtools-tabs { display: flex; align-items: center; gap: 3px; min-height: 34px; padding: 0 6px; border-bottom: 1px solid var(--theia-widget-border); }
+.zeuide-browser-devtools-tabs button { height: 27px; padding: 0 8px; border: 0; color: inherit; background: transparent; cursor: pointer; }
+.zeuide-browser-devtools-tabs button.active { color: var(--theia-foreground); border-bottom: 2px solid var(--theia-focusBorder); }
+.zeuide-browser-inspect-status { flex: 1; overflow: hidden; padding: 0 6px; color: var(--theia-descriptionForeground); text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.zeuide-browser-devtools-content { flex: 1; min-height: 0; overflow: auto; font: 12px/1.5 var(--theia-editor-font-family, monospace); }
+.zeuide-browser-tools-empty { padding: 16px; color: var(--theia-descriptionForeground); }
+.zeuide-browser-console-row { display: flex; gap: 10px; padding: 3px 8px; border-bottom: 1px solid var(--theia-widget-border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.zeuide-browser-console-row time { flex: 0 0 auto; color: var(--theia-descriptionForeground); }
+.zeuide-browser-console-row.is-warn { color: var(--theia-editorWarning-foreground); }
+.zeuide-browser-console-row.is-error { color: var(--theia-errorForeground); background: color-mix(in srgb, var(--theia-errorForeground) 8%, transparent); }
+.zeuide-browser-devtools-content table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.zeuide-browser-devtools-content th, .zeuide-browser-devtools-content td { padding: 4px 7px; text-align: left; border-bottom: 1px solid var(--theia-widget-border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zeuide-browser-devtools-content th:nth-child(2), .zeuide-browser-devtools-content td:nth-child(2) { width: 55%; }
+.zeuide-browser-devtools-content pre { margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

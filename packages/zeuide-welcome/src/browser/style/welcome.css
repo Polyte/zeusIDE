@@ -1,0 +1,31 @@
+.zeuide-welcome-widget { min-width: 0; }
+.zeuide-welcome { width: min(100%, 1040px); margin: 0 auto; padding: clamp(20px, 5vw, 48px); box-sizing: border-box; color: var(--theia-foreground); }
+.zeuide-welcome-hero { display: flex; align-items: center; gap: 24px; margin: 8px 0 28px; }
+.zeuide-welcome-logo { display: block; width: clamp(64px, 12vw, 112px); aspect-ratio: 1; flex: 0 0 auto; background: var(--zeuide-emblem) center / contain no-repeat; }
+.zeuide-welcome-eyebrow { color: var(--theia-descriptionForeground); font-size: 11px; font-weight: 700; letter-spacing: .14em; }
+.zeuide-welcome h1 { margin: 7px 0; font-size: clamp(28px, 5vw, 44px); line-height: 1.1; }
+.zeuide-welcome-hero p, .zeuide-welcome-card p { max-width: 620px; color: var(--theia-descriptionForeground); line-height: 1.55; }
+.zeuide-welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 28px; }
+.zeuide-welcome-actions button, .zeuide-welcome-card button, .zeuide-welcome-footer button { min-height: 40px; }
+.zeuide-welcome-actions button .codicon { margin-right: 7px; }
+.zeuide-welcome-actions .zeuide-welcome-primary { background: var(--theia-button-background); color: var(--theia-button-foreground); }
+.zeuide-welcome-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.zeuide-welcome-card { min-width: 0; padding: 20px; border: 1px solid var(--theia-widget-border); border-radius: 10px; background: var(--theia-sideBar-background); }
+.zeuide-welcome-card h2 { margin: 0 0 12px; font-size: 16px; }
+.zeuide-welcome-card ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.zeuide-welcome-card .zeuide-welcome-recent, .zeuide-welcome-card .zeuide-welcome-link { display: flex; width: 100%; justify-content: flex-start; align-items: center; gap: 9px; padding: 8px 4px; border: 0; background: transparent; color: var(--theia-textLink-foreground); text-align: left; }
+.zeuide-welcome-card .zeuide-welcome-recent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zeuide-welcome-card .zeuide-welcome-link { min-height: 40px; }
+.zeuide-welcome-card .zeuide-welcome-link .codicon { margin-left: auto; }
+.zeuide-welcome-muted { color: var(--theia-descriptionForeground); }
+.zeuide-welcome-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 24px; }
+.zeuide-welcome-footer a { margin-right: auto; color: var(--theia-textLink-foreground); }
+.zeuide-welcome button:focus-visible, .zeuide-welcome a:focus-visible { outline: 2px solid var(--theia-focusBorder); outline-offset: 2px; }
+@media (max-width: 620px) {
+  .zeuide-welcome { padding: 18px; }
+  .zeuide-welcome-hero { align-items: flex-start; gap: 14px; }
+  .zeuide-welcome-logo { width: 60px; }
+  .zeuide-welcome-columns { grid-template-columns: 1fr; }
+  .zeuide-welcome-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .zeuide-welcome-actions button { min-height: 48px; }
+}

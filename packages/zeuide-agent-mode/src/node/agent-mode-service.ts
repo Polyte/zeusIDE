@@ -79,7 +79,7 @@ import { MAX_REVIEW_BYTES, WorkspaceFileSystem } from './workspace-fs';
 import { NodeCommandRunner } from './command-runner';
 import { GatewayChatRunner } from './gateway-chat-runner';
 
-const FALLBACK_MODEL = 'qwen2.5:0.5b';
+const FALLBACK_MODEL = 'qwen3.5:9b';
 
 /** Cloud providers that cannot dispatch without a backend key. */
 const KEY_REQUIRED_PROVIDERS: ReadonlySet<string> = new Set([
@@ -118,7 +118,7 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
 
     protected config: ZeuAgentConfig = {
         provider: 'ollama',
-        model: '',
+        model: 'qwen3.5:9b',
         baseUrl: '',
         workspaceRoot: '',
         defaultMode: 'agent',
@@ -347,7 +347,8 @@ export class ZeuAgentModeServiceImpl implements ZeuAgentService {
     /** Model ids that have not failed a real dispatch (and whose cloud source
      * has a key). Never auto-pick a known-broken model. */
     protected async usableModelIds(provider: LLMProvider, providerId: string): Promise<string[]> {
-        const listed = this.availability.filterModels(providerId, await provider.listModels());
+        const listed = this.availability.filterModels(providerId, await provider.listModels())
+            .filter(model => !model.id.toLowerCase().includes('dolphin'));
         if (providerId !== 'unified') {
             if (KEY_REQUIRED_PROVIDERS.has(providerId)
                 && !(hasProviderKey(providerId, process.env) || await this.secrets.get(providerId))) {

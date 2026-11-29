@@ -68,7 +68,7 @@ export class ZeuAgentConfigReader {
 
     read(): ZeuAgentConfig {
         const provider = this.preferences.get<string>(PREF_PROVIDER, 'ollama') || 'ollama';
-        const model = this.preferences.get<string>(PREF_MODEL, '') || '';
+        const model = this.preferences.get<string>(PREF_MODEL, 'qwen3.5:9b') || 'qwen3.5:9b';
         const baseUrl = this.preferences.get<string>(PREF_BASE_URL, '') || '';
         const defaultMode = (this.preferences.get<string>(PREF_DEFAULT_MODE, 'agent') || 'agent') as ZeuAgentMode;
         const maxSteps = this.preferences.get<number>(PREF_MAX_STEPS, 8) ?? 8;

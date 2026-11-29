@@ -34,16 +34,16 @@ export const zeuAiPreferenceSchema: PreferenceSchema = {
         },
         [PREF_MODEL]: {
             type: 'string',
-            default: '',
-            description: 'Model id for chat/edit. Leave empty to auto-pick the first model the provider reports. '
+            default: 'qwen3.5:9b',
+            description: 'Model id for chat/edit and Agent Mode. Defaults to the installed Qwen3.5 9B model. '
                 + 'Clear this when switching providers (e.g. to Venice), otherwise a model id from the previous '
                 + 'provider is sent and the new provider will report it as unknown. With `unified`, use '
                 + '`source/model` ids (e.g. `ollama/qwen2.5:0.5b`, `nvidia/mistralai/mistral-large-latest`).'
         },
         [PREF_CODE_MODEL]: {
             type: 'string',
-            default: '',
-            description: 'Optional model override for code tasks (completion/codegen). Empty = use zeuide.ai.model.'
+            default: 'qwen3.5:9b',
+            description: 'Model used for coding tasks (completion, code generation, debug and review). Defaults to Qwen3.5 9B.'
         },
         [PREF_BASE_URL]: {
             type: 'string',
@@ -95,10 +95,10 @@ export class ZeuAIConfigReader {
 
     read(): ZeuAIConfig {
         const provider = this.preferences.get<string>(PREF_PROVIDER, 'ollama');
-        const model = this.preferences.get<string>(PREF_MODEL, '');
+        const model = this.preferences.get<string>(PREF_MODEL, 'qwen3.5:9b');
         const baseUrl = this.preferences.get<string>(PREF_BASE_URL, '');
         const completionEnabled = this.preferences.get<boolean>(PREF_COMPLETION_ENABLED, false);
-        const codeModel = this.preferences.get<string>(PREF_CODE_MODEL, '');
+        const codeModel = this.preferences.get<string>(PREF_CODE_MODEL, 'qwen3.5:9b');
         const localOnly = this.preferences.get<boolean>(PREF_LOCAL_ONLY, false);
         const secretScanPolicy = this.preferences.get<'off' | 'warn' | 'block'>(PREF_SECRET_SCAN, 'warn');
         const config: ZeuAIConfig = {
@@ -110,7 +110,7 @@ export class ZeuAIConfigReader {
             secretScanPolicy: secretScanPolicy || 'warn'
         };
         if (codeModel) {
-            config.taskModels = { completion: codeModel, codegen: codeModel };
+            config.taskModels = { completion: codeModel, codegen: codeModel, debug: codeModel, review: codeModel };
         }
         return config;
     }

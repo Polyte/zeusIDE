@@ -47,7 +47,7 @@ import { AIToolsConfig } from '../common/protocol';
 /** Chat/analysis model used when the provider lists nothing and the user has
  * not chosen one. A request with this model still hits a real provider and will
  * surface a real error if the model is absent. */
-export const FALLBACK_CHAT_MODEL = 'qwen2.5:0.5b';
+export const FALLBACK_CHAT_MODEL = 'qwen3.5:9b';
 
 /** Default embeddings model. `nomic-embed-text` is the standard local embed
  * model for Ollama; pull it with `ollama pull nomic-embed-text`. */

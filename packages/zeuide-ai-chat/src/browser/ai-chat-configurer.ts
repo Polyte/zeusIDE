@@ -10,6 +10,7 @@ import { PreferenceService } from '@theia/core/lib/common/preferences/preference
 import { PreferenceChange } from '@theia/core/lib/common/preferences/preference-service';
 import { ZeuAIService } from '../common/protocol';
 import { ZeuAIConfigReader } from './ai-chat-preferences';
+import { PREF_CODE_MODEL, PREF_MODEL } from './ai-chat-preferences';
 
 @injectable()
 export class ZeuAIConfigurer implements FrontendApplicationContribution {
@@ -24,6 +25,16 @@ export class ZeuAIConfigurer implements FrontendApplicationContribution {
     protected readonly preferences: PreferenceService;
 
     async onStart(): Promise<void> {
+        // Previous installations may have saved Dolphin in user preferences.
+        // Migrate it so chat, coding tasks, and Agent Mode use Qwen3.5.
+        const savedChatModel = this.preferences.get<string>(PREF_MODEL, '');
+        const savedCodeModel = this.preferences.get<string>(PREF_CODE_MODEL, '');
+        if (/dolphin/i.test(savedChatModel)) {
+            await this.preferences.updateValue(PREF_MODEL, 'qwen3.5:9b');
+        }
+        if (/dolphin/i.test(savedCodeModel)) {
+            await this.preferences.updateValue(PREF_CODE_MODEL, 'qwen3.5:9b');
+        }
         await this.push();
         this.preferences.onPreferenceChanged((e: PreferenceChange) => {
             if (e.preferenceName.startsWith('zeuide.ai.') || e.preferenceName.startsWith('zeuide.security.')) {

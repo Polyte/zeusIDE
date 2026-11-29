@@ -11,13 +11,14 @@ import { Color } from '@theia/core/lib/common/color';
 @injectable()
 export class ZeuIDEColorContribution implements ColorContribution {
 
-    // ZeuIDE "Zeus bolt" accent — a vivid violet that reads well on both themes.
-    protected readonly accentDark: Color = Color.rgba(124, 92, 246);   // #7C5CF6
-    protected readonly accentLight: Color = Color.rgba(91, 60, 196);   // #5B3CC4
+    // High contrast monochrome branding. Primary actions use black with white labels.
+    protected readonly accentDark: Color = Color.rgba(0, 0, 0);
+    protected readonly accentLight: Color = Color.rgba(0, 0, 0);
     protected readonly accentFg: Color = Color.rgba(255, 255, 255);    // #FFFFFF
 
     registerColors(colors: ColorRegistry): void {
         const black = Color.rgba(0, 0, 0);
+        const focusDark = Color.rgba(235, 235, 235);
         // Branded, namespaced colors other ZeuIDE extensions can reference.
         colors.register(
             {
@@ -33,8 +34,8 @@ export class ZeuIDEColorContribution implements ColorContribution {
             // Apply the accent to visible core UI surfaces (works light + dark).
             {
                 id: 'focusBorder',
-                defaults: { dark: this.accentDark, light: this.accentLight, hc: this.accentDark },
-                description: 'ZeuIDE accent applied to the global focus border.'
+                defaults: { dark: focusDark, light: this.accentLight, hc: focusDark },
+                description: 'Monochrome focus border for keyboard navigation.'
             },
             {
                 id: 'statusBar.background',
@@ -53,8 +54,13 @@ export class ZeuIDEColorContribution implements ColorContribution {
             },
             {
                 id: 'button.background',
-                defaults: { dark: this.accentDark, light: this.accentLight, hc: this.accentDark },
-                description: 'ZeuIDE accent applied to primary buttons.'
+                defaults: { dark: black, light: black, hc: black },
+                description: 'Black background for ZeuIDE primary buttons.'
+            },
+            {
+                id: 'button.foreground',
+                defaults: { dark: this.accentFg, light: this.accentFg, hc: this.accentFg },
+                description: 'White text for black ZeuIDE buttons.'
             }
         );
     }

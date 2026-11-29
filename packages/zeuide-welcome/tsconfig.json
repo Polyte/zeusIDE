@@ -1,27 +1,11 @@
 {
   "compilerOptions": {
-    "declaration": true,
-    "declarationMap": true,
-    "noImplicitAny": true,
-    "noEmitOnError": false,
-    "noImplicitThis": true,
-    "noUnusedLocals": true,
-    "strict": true,
-    "strictNullChecks": true,
-    "strictPropertyInitialization": false,
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true,
-    "downlevelIteration": true,
-    "module": "commonjs",
-    "moduleResolution": "node",
-    "target": "ES2019",
-    "jsx": "react",
-    "lib": ["ES2019", "DOM"],
-    "sourceMap": true,
-    "rootDir": "src",
-    "outDir": "lib",
-    "skipLibCheck": true,
-    "esModuleInterop": true
+    "declaration": true, "declarationMap": true, "noImplicitAny": true,
+    "strict": true, "strictNullChecks": true, "strictPropertyInitialization": false,
+    "experimentalDecorators": true, "emitDecoratorMetadata": true,
+    "module": "ESNext", "moduleResolution": "bundler", "target": "ES2020",
+    "jsx": "react", "lib": ["ES2020", "DOM"], "rootDir": "src", "outDir": "lib",
+    "skipLibCheck": true, "esModuleInterop": true, "forceConsistentCasingInFileNames": true
   },
   "include": ["src"]
 }

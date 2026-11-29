@@ -5,6 +5,8 @@ import { PreferenceContribution } from '@theia/core/lib/common/preferences/prefe
 import { AppearancePreferences, AppearanceContribution } from './appearance';
 import { HtmlPreviewWidget, HTML_PREVIEW_ID } from './html-preview-widget';
 import { HTMLPreviewContribution } from './html-preview-contribution';
+import { InternalBrowserWidget, INTERNAL_BROWSER_ID } from './internal-browser-widget';
+import { InternalBrowserContribution } from './internal-browser-contribution';
 import { MarketplaceContribution } from './marketplace-contribution';
 import { VSXExtensionsModel } from '@theia/vsx-registry/lib/browser/vsx-extensions-model';
 import { VSXExtensionsSearchModel } from '@theia/vsx-registry/lib/browser/vsx-extensions-search-model';
@@ -23,6 +25,13 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(WidgetFactory).toDynamicValue(ctx => ({ id: HTML_PREVIEW_ID, createWidget: () => ctx.container.get<HtmlPreviewWidget>(HtmlPreviewWidget) })).inSingletonScope();
     bindViewContribution(bind, HTMLPreviewContribution);
     bind(FrontendApplicationContribution).toService(HTMLPreviewContribution);
+
+    bind(InternalBrowserWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({ id: INTERNAL_BROWSER_ID, createWidget: () => ctx.container.get<InternalBrowserWidget>(InternalBrowserWidget) })).inSingletonScope();
+    bindViewContribution(bind, InternalBrowserContribution);
+    bind(FrontendApplicationContribution).toService(InternalBrowserContribution);
+    bind(CommandContribution).toService(InternalBrowserContribution);
+    bind(MenuContribution).toService(InternalBrowserContribution);
 
     bind(MarketplaceExtensionsModel).toSelf().inSingletonScope();
     rebind(VSXExtensionsModel).toService(MarketplaceExtensionsModel);

@@ -14,6 +14,15 @@ gen-webpack*.json
 gen-esbuild*.mjs
 .browser_modules/
 plugins/
+zeuide-app/mobile-app/android/.gradle/
+zeuide-app/mobile-app/android/**/build/
+zeuide-app/mobile-app/ios/App/Pods/
+zeuide-app/mobile-app/ios/App/DerivedData/
+zeuide-app/mobile-app/www/
+zeuide-app/mobile-app/android/app/src/main/assets/public/
+zeuide-app/mobile-app/android/app/src/main/assets/capacitor.config.json
+zeuide-app/mobile-app/ios/App/App/public/
+zeuide-app/mobile-app/ios/App/App/capacitor.config.json
 
 # Logs
 *.log
